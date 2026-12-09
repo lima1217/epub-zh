@@ -10,6 +10,7 @@ from epub_zh import __version__
 from epub_zh.config import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_CONCURRENCY,
+    DEFAULT_TEMPERATURE,
     format_settings_rows,
     local_config_path,
     resolve_settings,
@@ -92,6 +93,13 @@ def translate_cmd(
         max=32,
         help=f"API calls in flight at once (default: config or {DEFAULT_CONCURRENCY})",
     ),
+    temperature: Optional[float] = typer.Option(
+        None,
+        "--temperature",
+        min=0.0,
+        max=2.0,
+        help=f"Sampling temperature, 0.0..2.0 (default: config or {DEFAULT_TEMPERATURE})",
+    ),
     skip_refs: bool = typer.Option(
         False,
         "--skip-refs",
@@ -115,6 +123,7 @@ def translate_cmd(
         cli_model=model,
         cli_batch_size=batch_size,
         cli_concurrency=concurrency,
+        cli_temperature=temperature,
     )
     if dry_run:
         run_dry_run(
@@ -207,7 +216,10 @@ def config_show_cmd() -> None:
 
 @config_app.command("set")
 def config_set_cmd(
-    name: str = typer.Argument(..., help="Setting: api_key, base_url, model, batch_size, batch_chars, concurrency"),
+    name: str = typer.Argument(
+        ...,
+        help="Setting: api_key, base_url, model, batch_size, batch_chars, concurrency, temperature",
+    ),
     value: str = typer.Argument(..., help="New value"),
     local: bool = typer.Option(False, "--local", help="Write ./.epub-zh.toml instead of the user config"),
 ) -> None:

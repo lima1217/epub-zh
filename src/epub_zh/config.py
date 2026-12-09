@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tomllib
@@ -14,6 +15,7 @@ DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_BATCH_SIZE = 40  # max blocks per API call
 DEFAULT_BATCH_CHARS = 3000  # target source characters per API call
 DEFAULT_CONCURRENCY = 8  # API calls in flight at once
+DEFAULT_TEMPERATURE = 1.0  # sampling temperature (DeepSeek recommends ~1.0-1.3 for translation)
 
 CONFIG_FILENAME = "config.toml"
 LOCAL_CONFIG_NAME = ".epub-zh.toml"
@@ -22,10 +24,11 @@ LOCAL_CONFIG_NAME = ".epub-zh.toml"
 @dataclass(frozen=True)
 class FieldSpec:
     name: str
-    kind: Literal["str", "int"] = "str"
+    kind: Literal["str", "int", "float"] = "str"
     env_key: str | None = None
-    default: str | int | None = None
+    default: str | int | float | None = None
     int_range: tuple[int, int] | None = None
+    float_range: tuple[float, float] | None = None
 
 
 # Single source of truth for config fields (parse / merge / resolve / show).
@@ -51,6 +54,12 @@ SETTING_FIELDS: tuple[FieldSpec, ...] = (
         default=DEFAULT_CONCURRENCY,
         int_range=(1, 32),
     ),
+    FieldSpec(
+        "temperature",
+        kind="float",
+        default=DEFAULT_TEMPERATURE,
+        float_range=(0.0, 2.0),
+    ),
     # Proxy for the web page's YouTube captions only (the LLM API ignores it).
     FieldSpec("youtube_proxy", env_key="EPUB_ZH_YOUTUBE_PROXY"),
 )
@@ -64,6 +73,7 @@ class FileConfig:
     batch_size: int | None = None
     batch_chars: int | None = None
     concurrency: int | None = None
+    temperature: float | None = None
     youtube_proxy: str | None = None
 
 
@@ -76,6 +86,7 @@ class ResolvedSettings:
     sources: dict[str, str]  # field -> where it came from
     batch_chars: int = DEFAULT_BATCH_CHARS
     concurrency: int = DEFAULT_CONCURRENCY
+    temperature: float = DEFAULT_TEMPERATURE
     youtube_proxy: str | None = None
 
 
@@ -90,13 +101,24 @@ def local_config_path(cwd: Path | None = None) -> Path:
     return (cwd or Path.cwd()) / LOCAL_CONFIG_NAME
 
 
-def _coerce_field(spec: FieldSpec, raw: Any, *, path: Path) -> str | int | None:
+def _coerce_field(spec: FieldSpec, raw: Any, *, path: Path) -> str | int | float | None:
     if raw is None:
         return None
     if spec.kind == "str":
         if not isinstance(raw, str):
             raise ValueError(f"{spec.name} must be a string in {path}")
         return raw or None
+    if spec.kind == "float":
+        if not isinstance(raw, (int, float)) or isinstance(raw, bool):
+            raise ValueError(f"{spec.name} must be a number in {path}")
+        val = float(raw)
+        if not math.isfinite(val):
+            raise ValueError(f"{spec.name} must be a finite number in {path}")
+        if spec.float_range is not None:
+            lo, hi = spec.float_range
+            if not (lo <= val <= hi):
+                raise ValueError(f"{spec.name} must be {lo}..{hi} in {path}")
+        return val
     if not isinstance(raw, int) or isinstance(raw, bool):
         raise ValueError(f"{spec.name} must be an integer in {path}")
     if spec.int_range is not None:
@@ -111,7 +133,7 @@ def _parse_toml(path: Path) -> FileConfig:
     if not isinstance(data, dict):
         raise ValueError(f"Config root must be a table: {path}")
 
-    values: dict[str, str | int | None] = {}
+    values: dict[str, str | int | float | None] = {}
     for spec in SETTING_FIELDS:
         values[spec.name] = _coerce_field(spec, data.get(spec.name), path=path)
     return FileConfig(**values)  # type: ignore[arg-type]
@@ -125,7 +147,7 @@ def load_file_config(path: Path) -> FileConfig | None:
 
 def merge_file_configs(*configs: FileConfig | None) -> FileConfig:
     """Later non-None fields override earlier ones."""
-    values: dict[str, str | int | None] = {f.name: None for f in SETTING_FIELDS}
+    values: dict[str, str | int | float | None] = {f.name: None for f in SETTING_FIELDS}
     for cfg in configs:
         if cfg is None:
             continue
@@ -163,6 +185,7 @@ def resolve_settings(
     cli_model: str | None = None,
     cli_batch_size: int | None = None,
     cli_concurrency: int | None = None,
+    cli_temperature: float | None = None,
     cwd: Path | None = None,
     environ: dict[str, str] | None = None,
 ) -> ResolvedSettings:
@@ -173,16 +196,17 @@ def resolve_settings(
     env = environ if environ is not None else os.environ
     file_cfg, field_file = load_layered_file_config(cwd)
 
-    cli_overrides: dict[str, str | int | None] = {
+    cli_overrides: dict[str, str | int | float | None] = {
         "api_key": cli_api_key,
         "base_url": cli_base_url,
         "model": cli_model,
         "batch_size": cli_batch_size,
         "concurrency": cli_concurrency,
+        "temperature": cli_temperature,
     }
 
     sources: dict[str, str] = {}
-    resolved: dict[str, str | int | None] = {}
+    resolved: dict[str, str | int | float | None] = {}
 
     for spec in SETTING_FIELDS:
         cli = cli_overrides.get(spec.name)
@@ -195,6 +219,8 @@ def resolve_settings(
             raw = env[spec.env_key]
             if spec.kind == "int":
                 resolved[spec.name] = int(raw)
+            elif spec.kind == "float":
+                resolved[spec.name] = float(raw)
             else:
                 resolved[spec.name] = raw
             continue
@@ -214,10 +240,12 @@ def resolve_settings(
     batch_size = resolved["batch_size"]
     batch_chars = resolved["batch_chars"]
     concurrency = resolved["concurrency"]
+    temperature = resolved["temperature"]
     assert isinstance(model, str)
     assert isinstance(batch_size, int)
     assert isinstance(batch_chars, int)
     assert isinstance(concurrency, int)
+    assert isinstance(temperature, float)
     api_key = resolved["api_key"]
     base_url = resolved["base_url"]
     youtube_proxy = resolved["youtube_proxy"]
@@ -229,6 +257,7 @@ def resolve_settings(
         sources=sources,
         batch_chars=batch_chars,
         concurrency=concurrency,
+        temperature=temperature,
         youtube_proxy=youtube_proxy if isinstance(youtube_proxy, str) else None,
     )
 
@@ -248,6 +277,7 @@ api_key = "sk-..."
 # batch_size = 40      # max paragraphs per API call
 # batch_chars = 3000   # target English characters per API call
 # concurrency = 8      # API calls in flight; lower it if the gateway rate-limits (429)
+# temperature = 1.0    # sampling temperature, 0.0..2.0 (DeepSeek recommends ~1.0-1.3)
 # youtube_proxy = "http://127.0.0.1:7890"  # web page YouTube captions only
 """
 
@@ -264,7 +294,7 @@ def write_config_template(path: Path, *, force: bool = False) -> Path:
     return path
 
 
-def set_config_value(path: Path, name: str, raw: str) -> str | int:
+def set_config_value(path: Path, name: str, raw: str) -> str | int | float:
     """Set one field in a config TOML, keeping comments and other lines.
 
     Replaces the active ``name = ...`` line, else appends one; commented
@@ -274,16 +304,21 @@ def set_config_value(path: Path, name: str, raw: str) -> str | int:
     if spec is None:
         known = ", ".join(s.name for s in SETTING_FIELDS)
         raise ValueError(f"Unknown setting {name!r} (known: {known})")
-    value: str | int
+    value: str | int | float
     if spec.kind == "int":
         try:
             value = int(raw)
         except ValueError as exc:
             raise ValueError(f"{name} must be an integer") from exc
+    elif spec.kind == "float":
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be a number") from exc
     else:
         value = raw
     _coerce_field(spec, value, path=path)  # range / type check
-    rendered = f"{name} = {value if isinstance(value, int) else json.dumps(value)}"
+    rendered = f"{name} = {value if isinstance(value, (int, float)) else json.dumps(value)}"
 
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     lines = text.splitlines()

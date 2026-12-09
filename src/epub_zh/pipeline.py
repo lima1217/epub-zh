@@ -114,6 +114,7 @@ def run_translate(
         workdir=str(workdir),
         batch_size=settings.batch_size,
         batch_chars=settings.batch_chars,
+        temperature=settings.temperature,
         skip_refs=skip_refs,
     )
     state.save(state_path)
@@ -295,6 +296,7 @@ def _run_job(
         api_key=api_key,
         base_url=state.base_url or None,
         model=state.model,
+        temperature=state.temperature,
         session_id=session_id,
     )
 

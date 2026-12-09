@@ -17,6 +17,7 @@ from openai import (
 )
 
 from epub_zh import __version__
+from epub_zh.config import DEFAULT_TEMPERATURE
 
 TRANSLATION_CLASS = "epub-zh-translation"
 
@@ -334,22 +335,22 @@ def serialize_xhtml(tree: etree._ElementTree) -> bytes:
     )
 
 
-SYSTEM_PROMPT = """你是专业文学译者。将用户给出的英文书籍片段译为简体中文。
+SYSTEM_PROMPT = """你是专业文学译者，将英文书籍片段译为简体中文。
 
 ## 准则
-1. 完整：源文每句、每个细节都进译文。
-2. 忠实：语义与语域跟源文一致（庄重仍庄重，口语仍口语）。
-3. 自然：读起来像地道简体中文，按中文习惯调整表达。
-4. 专名：外文人名、专有名词保持英文原文。
+1. 忠实完整：源文每句、每个细节都进译文，核对人称、指代与长句逻辑。
+2. 去翻译腔：按中文语序重写，把英文长定语拆成短句，把抽象名词与习语化为动词短语和地道表达。
+3. 语域：还原源文的语气、节奏与情感（庄重、口语、学术、幽默等）。
+4. 专名与术语：外文人名、专有名词保持英文原文；核心概念与术语前后译法一致。
 5. 数字：大数按简体中文习惯写（万、亿）。
 
 ## 行文
-直述：意思一次说清；停顿、补充、并列用逗号、句号、冒号或括号承接。
-硬护栏（译文正文不用）：破折号（— – ― --）；纠偏对举（不是……而是……、并非……而是、与其……不如、与其说……不如说）。
-源文若是上述结构，改写成等价的肯定句或拆成两句，原意不变。
+直述：意思一次说清；停顿、补充、并列用逗号、句号、冒号、括号，或拆成短句。
+硬护栏（译文正文不用）：破折号（—— — – ― --）；纠偏对举（不是……而是……、并非……而是、与其……不如、与其说……不如说）。
+源文若是上述结构，改用正面陈述、自然转折、并列或拆成短句，原意不变。
 
 ## 输出
-只输出译文，按输入同样编号，每条一行：1. ... 2. ...
+逐条译完，只输出译文，按输入同样编号，每条一行：1. ... 2. ...
 无开场白、注释、说明或 markdown。
 """
 
@@ -487,6 +488,7 @@ class Translator:
         api_key: str,
         base_url: str | None,
         model: str,
+        temperature: float = DEFAULT_TEMPERATURE,
         session_id: str | None = None,
         max_attempts: int = _MAX_ATTEMPTS,
         request_timeout_s: float = DEFAULT_REQUEST_TIMEOUT_S,
@@ -499,6 +501,7 @@ class Translator:
         )
         self.model = model
         self.base_url = base_url
+        self.temperature = temperature
         self.max_attempts = max_attempts
         self.request_timeout_s = request_timeout_s
 
@@ -535,7 +538,7 @@ class Translator:
         ]
         create_kwargs: dict = {
             "model": self.model,
-            "temperature": 0.2,
+            "temperature": self.temperature,
             "messages": messages,
         }
         # Official OpenAI rejects unknown body keys; custom gateways need this.

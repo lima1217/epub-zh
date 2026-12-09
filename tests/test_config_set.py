@@ -27,9 +27,15 @@ def test_set_replaces_active_line(tmp_path: Path) -> None:
 
     set_config_value(path, "model", "new")
     set_config_value(path, "batch_size", "12")
+    set_config_value(path, "temperature", "1.3")
 
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    assert data == {"api_key": "sk-x", "model": "new", "batch_size": 12}
+    assert data == {
+        "api_key": "sk-x",
+        "model": "new",
+        "batch_size": 12,
+        "temperature": 1.3,
+    }
 
 
 def test_set_creates_missing_file(tmp_path: Path) -> None:
@@ -42,7 +48,16 @@ def test_set_creates_missing_file(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("nope", "x"), ("batch_size", "abc"), ("batch_size", "99")],
+    [
+        ("nope", "x"),
+        ("batch_size", "abc"),
+        ("batch_size", "99"),
+        ("temperature", "abc"),
+        ("temperature", "-0.1"),
+        ("temperature", "2.5"),
+        ("temperature", "nan"),
+        ("temperature", "inf"),
+    ],
 )
 def test_set_rejects_bad_input_without_writing(tmp_path: Path, name: str, value: str) -> None:
     path = tmp_path / "config.toml"

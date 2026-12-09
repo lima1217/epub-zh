@@ -69,3 +69,43 @@ def test_write_config_template_refuses_overwrite(tmp_path: Path) -> None:
     with pytest.raises(FileExistsError):
         write_config_template(path)
     write_config_template(path, force=True)
+
+
+def test_temperature_default_file_and_cli(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    local = tmp_path / "proj"
+    local.mkdir()
+
+    # default
+    s = resolve_settings(cwd=local, environ={})
+    assert s.temperature == 1.0
+    assert s.sources["temperature"] == "default"
+
+    # TOML int or float both work
+    (local / ".epub-zh.toml").write_text("temperature = 1\n", encoding="utf-8")
+    s = resolve_settings(cwd=local, environ={})
+    assert s.temperature == 1.0 and isinstance(s.temperature, float)
+
+    (local / ".epub-zh.toml").write_text("temperature = 1.3\n", encoding="utf-8")
+    s = resolve_settings(cwd=local, environ={})
+    assert s.temperature == 1.3
+    assert s.sources["temperature"].endswith(".epub-zh.toml")
+
+    # CLI overrides file
+    s = resolve_settings(cwd=local, cli_temperature=0.6, environ={})
+    assert s.temperature == 0.6
+    assert s.sources["temperature"] == "cli"
+
+
+@pytest.mark.parametrize("raw", ["-0.1", "2.1", "true", '"1.0"'])
+def test_temperature_rejects_invalid_toml_value(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, raw: str
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    local = tmp_path / "proj"
+    local.mkdir()
+    (local / ".epub-zh.toml").write_text(f"temperature = {raw}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="temperature"):
+        resolve_settings(cwd=local, environ={})

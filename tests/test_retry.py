@@ -120,6 +120,16 @@ def test_translate_batch_omits_thinking_extra_on_openai_default() -> None:
     assert tr.translate_batch(["Hello"]) == ["你好"]
     kwargs = client.chat.completions.create.call_args.kwargs
     assert "extra_body" not in kwargs
+    assert kwargs["temperature"] == 1.0
+
+
+def test_translate_batch_passes_custom_temperature() -> None:
+    client = MagicMock()
+    client.chat.completions.create.return_value = _completion("1. 你好")
+    tr = Translator(api_key="sk-test", base_url=None, model="m", temperature=1.3)
+    tr.client = client
+    assert tr.translate_batch(["Hello"]) == ["你好"]
+    assert client.chat.completions.create.call_args.kwargs["temperature"] == 1.3
 
 
 def test_translate_batch_splits_after_persistent_parse_failure(
