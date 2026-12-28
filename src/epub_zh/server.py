@@ -46,7 +46,7 @@ MODES = {"zh", "bilingual"}
 _JOB_ID = re.compile(r"^[0-9a-f]{12}$")
 _EID = re.compile(r"^[0-9a-f]{24}$")
 _KINDS = ("podcasts", "youtube")  # URL segment and data dir name
-_SETTABLE = ("api_key", "base_url", "model", "batch_size", "concurrency")
+_SETTABLE = ("api_key", "base_url", "model", "batch_size", "concurrency", "temperature")
 _CLEARABLE = ("youtube_proxy",)  # sent every save; blank clears it
 
 
@@ -342,6 +342,7 @@ def _settings_payload() -> dict[str, Any]:
         "base_url": settings.base_url,
         "batch_size": settings.batch_size,
         "concurrency": settings.concurrency,
+        "temperature": settings.temperature,
         "rows": rows,
         "config_path": str(user_config_path()),
         "xyz_path": find_xyz(),

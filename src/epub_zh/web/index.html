@@ -3,270 +3,1108 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>EPUB 中译 · 字幕抓取</title>
+<title>EPUB 中译 · 字幕工作台</title>
 <style>
   :root {
-    --bg: #f6f5f2; --card: #ffffff; --text: #1d1d1f; --muted: #6e6e73;
-    --line: #e3e1dc; --accent: #c2410c; --accent-soft: #fff1e8;
-    --ok: #15803d; --err: #b91c1c; --radius: 14px;
+    --bg: #f6f4ef;
+    --surface: #ffffff;
+    --surface-2: #f9f8f5;
+    --surface-hover: #f3f0e9;
+    --text: #1c1b18;
+    --text-2: #4b4840;
+    --muted: #767166;
+    --line: #e4e0d7;
+    --line-strong: #cfc9bc;
+    --accent: #c2410c;
+    --accent-hover: #a53508;
+    --accent-soft: #fff2ea;
+    --accent-border: #f5bfa2;
+    --ok: #15803d;
+    --ok-soft: #eefaf2;
+    --ok-border: #bbf0cc;
+    --warn: #b45309;
+    --warn-soft: #fef6e7;
+    --warn-border: #f3d299;
+    --err: #b91c1c;
+    --err-soft: #fef2f2;
+    --err-border: #f6c2c2;
+    --shadow-sm: 0 1px 2px rgba(28, 27, 24, .05);
+    --shadow-md: 0 8px 24px rgba(28, 27, 24, .10), 0 2px 6px rgba(28, 27, 24, .05);
+    --radius: 14px;
+    --radius-sm: 9px;
+    --radius-xs: 6px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #161616; --card: #1f1f1f; --text: #f2f2f2; --muted: #9a9a9f;
-      --line: #333; --accent: #fb923c; --accent-soft: #2a1a10;
-      --ok: #4ade80; --err: #f87171;
+      --bg: #141413;
+      --surface: #1e1d1b;
+      --surface-2: #252421;
+      --surface-hover: #2c2a26;
+      --text: #f3f1ec;
+      --text-2: #cbc6bc;
+      --muted: #938e83;
+      --line: #32302b;
+      --line-strong: #47443d;
+      --accent: #fb923c;
+      --accent-hover: #fda75d;
+      --accent-soft: #2e1d12;
+      --accent-border: #6a3717;
+      --ok: #4ade80;
+      --ok-soft: #13281b;
+      --ok-border: #1f5133;
+      --warn: #fbbf24;
+      --warn-soft: #2b2111;
+      --warn-border: #5c4318;
+      --err: #f87171;
+      --err-soft: #2c1515;
+      --err-border: #622626;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, .25);
+      --shadow-md: 0 12px 30px rgba(0, 0, 0, .45);
     }
   }
+
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14.5px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 80px; }
-  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
-  h1 { font-size: 22px; margin: 0; letter-spacing: .5px; }
-  h1 small { font-weight: 400; color: var(--muted); font-size: 14px; margin-left: 8px; }
+  .num { font-variant-numeric: tabular-nums; }
+  svg.ico {
+    width: 15px; height: 15px; flex: none; stroke: currentColor; fill: none;
+    stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  }
+
+  main { max-width: 800px; margin: 0 auto; padding: 32px 20px 88px; }
+
+  /* ---------- Header ---------- */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
+  }
+  .brand { display: flex; flex-direction: column; gap: 2px; }
+  h1 { font-size: 21px; font-weight: 700; margin: 0; letter-spacing: .2px; display: flex; align-items: center; gap: 8px; }
+  .tagline { font-size: 13px; color: var(--muted); }
+
   button {
-    font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
-    border-radius: 9px; padding: 6px 14px; cursor: pointer;
+    font: inherit; border: 1px solid var(--line); background: var(--surface); color: var(--text);
+    border-radius: var(--radius-sm); padding: 6px 12px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    transition: border-color .15s, background .15s, color .15s, box-shadow .15s;
+    white-space: nowrap;
   }
-  button:hover { border-color: var(--muted); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-hover); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  button.subtle { background: transparent; border-color: transparent; color: var(--text-2); }
+  button.subtle:hover:not(:disabled) { background: var(--surface-hover); border-color: transparent; color: var(--text); }
   button.danger { color: var(--err); }
+  button.danger:hover:not(:disabled) { background: var(--err-soft); border-color: var(--err-border); }
+  button.sm { font-size: 13px; padding: 5px 10px; border-radius: 8px; }
+  button.icon-only { padding: 6px 8px; }
   button:disabled { opacity: .5; cursor: default; }
 
+  /* Settings status pill (Information Scent) */
+  #openSettings {
+    padding: 6px 12px 6px 10px;
+    border-radius: 999px;
+    font-size: 13px;
+    box-shadow: var(--shadow-sm);
+    max-width: 100%;
+  }
+  #openSettings .env-label {
+    color: var(--text-2);
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #openSettings .env-sep { color: var(--line-strong); }
+  #openSettings.needs-setup {
+    border-color: var(--warn-border);
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  #openSettings.needs-setup .env-label { color: var(--warn); font-weight: 500; }
+
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted);
+  }
+  .dot.ok { background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.err { background: var(--err); }
+  .dot.pulse {
+    background: var(--accent);
+    box-shadow: 0 0 0 0 rgba(194, 65, 12, .45);
+    animation: pulse 1.8s infinite;
+  }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(194, 65, 12, .45); }
+    70% { box-shadow: 0 0 0 6px rgba(194, 65, 12, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(194, 65, 12, 0); }
+  }
+
+  /* ---------- Tabs with Live Scent ---------- */
+  .tabs {
+    display: flex; gap: 6px; padding: 4px; background: var(--surface-2);
+    border: 1px solid var(--line); border-radius: 12px; margin-bottom: 18px;
+    overflow-x: auto;
+  }
+  .tabs button {
+    flex: 1; border: 1px solid transparent; background: transparent; color: var(--muted);
+    padding: 8px 12px; border-radius: 9px; font-weight: 500; min-width: 0;
+  }
+  .tabs button:hover:not([aria-selected="true"]) { color: var(--text); background: var(--surface-hover); }
+  .tabs button[aria-selected="true"] {
+    background: var(--surface); color: var(--text); border-color: var(--line);
+    box-shadow: var(--shadow-sm); font-weight: 600;
+  }
+  .tab-count {
+    font-size: 11.5px; line-height: 1; padding: 2px 6px; border-radius: 999px;
+    background: var(--surface-2); color: var(--muted); border: 1px solid var(--line);
+    font-weight: 500;
+  }
+  .tabs button[aria-selected="true"] .tab-count {
+    background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border);
+  }
+  .tab-alert {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex: none;
+  }
+
+  /* ---------- Banners ---------- */
   .banner {
-    background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--radius);
-    padding: 12px 16px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    background: var(--warn-soft); border: 1px solid var(--warn-border); border-radius: var(--radius);
+    padding: 12px 14px; margin-bottom: 16px;
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
   }
+  .banner-copy { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1; }
+  .banner-copy svg { color: var(--warn); margin-top: 2px; }
+  .banner-copy strong { display: block; font-size: 14px; color: var(--text); }
+  .banner-copy span { display: block; font-size: 12.5px; color: var(--text-2); margin-top: 1px; }
 
+  /* ---------- EPUB Dropzone ---------- */
   #drop {
-    border: 2px dashed var(--line); border-radius: var(--radius); background: var(--card);
-    padding: 44px 20px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s;
+    border: 1.5px dashed var(--line-strong); border-radius: var(--radius); background: var(--surface);
+    padding: 34px 22px 24px; text-align: center; cursor: pointer;
+    transition: border-color .15s, background .15s, transform .15s;
+    margin-bottom: 24px; box-shadow: var(--shadow-sm);
   }
-  #drop:hover, body.dragging #drop { border-color: var(--accent); background: var(--accent-soft); }
-  #drop .big { font-size: 18px; font-weight: 600; margin-bottom: 6px; }
+  #drop:hover, body.dragging #drop {
+    border-color: var(--accent); background: var(--accent-soft);
+  }
+  body.dragging #drop { transform: scale(1.005); border-style: solid; }
+  .drop-ico {
+    width: 42px; height: 42px; margin: 0 auto 12px; border-radius: 11px;
+    background: var(--surface-2); border: 1px solid var(--line); color: var(--accent);
+    display: grid; place-items: center; transition: transform .18s, background .15s;
+  }
+  #drop:hover .drop-ico, body.dragging #drop .drop-ico {
+    transform: translateY(-2px); background: var(--surface); border-color: var(--accent-border);
+  }
+  #drop .big { font-size: 17px; font-weight: 600; margin-bottom: 4px; }
   #drop .hint { color: var(--muted); font-size: 13px; }
+  .drop-scent {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+    margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line);
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 12px; color: var(--text-2); background: var(--surface-2);
+    border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px;
+  }
+  .pill.accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+  .pill.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok-border); }
+  .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
+  .pill.err { color: var(--err); background: var(--err-soft); border-color: var(--err-border); }
 
-  #drop { margin-bottom: 30px; }
-  .pick-files { font-size: 13px; color: var(--muted); margin: -6px 0 16px; max-height: 6.5em; overflow: auto; word-break: break-all; }
+  /* ---------- Fetch Form & Live URL Scent ---------- */
+  .fetch-card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 16px; margin-bottom: 24px; box-shadow: var(--shadow-sm);
+  }
+  .fetch-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    margin-bottom: 10px; flex-wrap: wrap;
+  }
+  .fetch-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+  .fetch-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .fetch { display: flex; gap: 8px; }
+  .fetch input {
+    flex: 1; font: inherit; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+    background: var(--surface-2); color: var(--text); min-width: 0;
+    transition: border-color .15s, background .15s;
+  }
+  .fetch input:focus, .fetch select:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+  .fetch select {
+    font: inherit; font-size: 13.5px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+    background: var(--surface-2); color: var(--text); cursor: pointer;
+  }
+  .scent-bar {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    margin-top: 10px; font-size: 12.5px; color: var(--muted); min-height: 20px;
+  }
+  .scent-msg { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+  .scent-msg.ok { color: var(--ok); }
+  .scent-msg.warn { color: var(--warn); }
+  .scent-msg.err { color: var(--err); }
+  .scent-msg code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px;
+  }
+
+  /* Progressive disclosure inline info */
+  details.inline-help { margin-top: 8px; }
+  details.inline-help > summary {
+    list-style: none; cursor: pointer; font-size: 12px; color: var(--muted);
+    display: inline-flex; align-items: center; gap: 4px; user-select: none;
+  }
+  details.inline-help > summary::-webkit-details-marker { display: none; }
+  details.inline-help > summary:hover { color: var(--text); }
+  details.inline-help > summary .chev { transition: transform .15s; }
+  details.inline-help[open] > summary .chev { transform: rotate(90deg); }
+  details.inline-help .help-body {
+    margin-top: 8px; padding: 10px 12px; border-radius: var(--radius-sm);
+    background: var(--surface-2); border: 1px solid var(--line);
+    font-size: 12.5px; color: var(--text-2); line-height: 1.6;
+  }
+  details.inline-help .help-body ul { margin: 4px 0 0; padding-left: 18px; }
+  details.inline-help .help-body li { margin: 2px 0; }
+
+  /* ---------- Section Headers & Filter ---------- */
+  .list-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin: 0 0 10px; min-height: 30px; flex-wrap: wrap;
+  }
+  .list-bar h2 {
+    font-size: 13px; color: var(--muted); font-weight: 600; margin: 0;
+    letter-spacing: .3px; display: inline-flex; align-items: center; gap: 7px;
+  }
+  .group-head {
+    font-size: 12px; font-weight: 600; color: var(--muted); margin: 18px 0 8px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .group-head:first-child { margin-top: 0; }
+  .filter-input {
+    font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--line);
+    border-radius: 999px; background: var(--surface); color: var(--text); width: 210px;
+  }
+  .filter-input:focus { outline: none; border-color: var(--accent); }
+
+  /* ---------- Empty State (with Information Scent) ---------- */
+  .empty {
+    color: var(--muted); text-align: center; padding: 30px 20px;
+    background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius);
+  }
+  .empty strong { display: block; color: var(--text-2); font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+  .empty span { font-size: 12.5px; }
+
+  /* ---------- Cards (Jobs & Transcripts) ---------- */
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px 16px; margin-bottom: 10px; box-shadow: var(--shadow-sm);
+    transition: border-color .15s;
+  }
+  .card.running { border-color: var(--accent-border); }
+  .card.failed { border-color: var(--err-border); }
+
+  .card-top {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+  }
+  .card-main { min-width: 0; flex: 1; }
+  .card-title {
+    font-weight: 600; font-size: 15px; line-height: 1.4; color: var(--text);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    word-break: break-word;
+  }
+  .card-sub {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+    margin-top: 5px; font-size: 12.5px; color: var(--muted);
+  }
+  .meta-item { display: inline-flex; align-items: center; gap: 4px; }
+  .meta-dot::before { content: "·"; margin-right: 10px; color: var(--line-strong); }
+
+  .status-pill {
+    font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex: none;
+  }
+  .status-pill.running { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+  .status-pill.queued { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+  .status-pill.done { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok-border); }
+  .status-pill.failed { background: var(--err-soft); color: var(--err); border: 1px solid var(--err-border); }
+  .status-pill.cancelled { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn-border); }
+
+  /* Progress & Stage Stepper (Running Job) */
+  .progress-wrap { margin-top: 12px; }
+  .bar { height: 6px; background: var(--surface-2); border-radius: 999px; overflow: hidden; border: 1px solid var(--line); }
+  .bar > div { height: 100%; background: var(--accent); transition: width .35s ease; border-radius: 999px; }
+  .stages {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    margin-top: 7px; font-size: 12px; color: var(--muted); flex-wrap: wrap;
+  }
+  .stage-steps { display: inline-flex; align-items: center; gap: 6px; }
+  .stage-step { color: var(--muted); }
+  .stage-step.active { color: var(--accent); font-weight: 600; }
+  .stage-step.done { color: var(--ok); }
+  .stage-arr { color: var(--line-strong); }
+
+  /* Error box with progressive disclosure */
+  .err-box {
+    margin-top: 10px; padding: 8px 11px; border-radius: var(--radius-sm);
+    background: var(--err-soft); border: 1px solid var(--err-border);
+    font-size: 12.5px; color: var(--err); word-break: break-word;
+  }
+  .err-box details { margin-top: 6px; }
+  .err-box summary { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--err); }
+  .err-box pre {
+    margin: 6px 0 0; white-space: pre-wrap; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    max-height: 150px; overflow: auto;
+  }
+
+  /* Card Footer & Actions */
+  .card-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .card-foot-left { font-size: 12px; color: var(--muted); min-width: 0; flex: 1; }
+  .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  /* Compact completed job card */
+  .card.done-compact { padding: 13px 16px; }
+  .card.done-compact .card-foot { margin-top: 10px; padding-top: 9px; }
+
+  /* Overflow Menu (Progressive Disclosure of secondary actions) */
+  .menu-wrap { position: relative; display: inline-flex; }
+  .menu-pop {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+    min-width: 196px; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 11px; padding: 5px; box-shadow: var(--shadow-md);
+  }
+  .menu-pop.drop-up { top: auto; bottom: calc(100% + 6px); }
+  .menu-item {
+    width: 100%; border: none; background: transparent; border-radius: 7px;
+    padding: 7px 9px; justify-content: flex-start; text-align: left; font-size: 13px;
+    color: var(--text); gap: 8px;
+  }
+  .menu-item:hover { background: var(--surface-hover); border-color: transparent; }
+  .menu-item.danger { color: var(--err); }
+  .menu-item.danger:hover { background: var(--err-soft); }
+  .menu-item .mi-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .menu-item .mi-sub { font-size: 11px; color: var(--muted); font-weight: 400; }
+  .menu-sep { height: 1px; background: var(--line); margin: 4px 2px; }
+
+  /* Job detail drawer */
+  .job-details {
+    margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-sm);
+    background: var(--surface-2); border: 1px solid var(--line);
+    font-size: 12.5px; color: var(--text-2);
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 14px;
+  }
+  .job-details b { color: var(--muted); font-weight: 500; margin-right: 4px; }
+
+  /* ---------- Disclosed Transcript Reader ---------- */
+  .reader {
+    margin-top: 12px; border: 1px solid var(--line); border-radius: 11px;
+    background: var(--surface-2); overflow: hidden;
+  }
+  .reader-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface);
+    flex-wrap: wrap;
+  }
+  .reader-stats { font-size: 12px; color: var(--muted); }
+  .reader-tools { display: flex; align-items: center; gap: 6px; }
+  .reader-search {
+    font: inherit; font-size: 12.5px; padding: 4px 9px; border: 1px solid var(--line);
+    border-radius: 7px; background: var(--surface-2); color: var(--text); width: 170px;
+  }
+  .reader-search:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+  .reader-body {
+    max-height: 360px; overflow: auto; padding: 12px 14px;
+    font-size: 13.5px; line-height: 1.7; color: var(--text);
+  }
+  .reader-para { display: flex; gap: 10px; margin-bottom: 10px; align-items: baseline; }
+  .reader-para:last-child { margin-bottom: 0; }
+  .ts-badge {
+    font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border);
+    border-radius: 5px; padding: 1px 6px; flex: none; user-select: all;
+  }
+  .reader-text { min-width: 0; flex: 1; word-break: break-word; }
+  .reader-text mark {
+    background: var(--warn-soft); color: var(--text); border-radius: 3px; padding: 0 2px;
+    box-shadow: inset 0 -1px 0 var(--warn);
+  }
+  .reader-raw {
+    margin: 0; white-space: pre-wrap; word-break: break-word;
+    font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  }
+  .reader-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 18px 8px; }
+
+  /* ---------- Dialogs ---------- */
+  dialog {
+    border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--text);
+    padding: 0; width: min(520px, 94vw); box-shadow: var(--shadow-md);
+    overflow: hidden;
+  }
+  dialog::backdrop { background: rgba(15, 14, 12, .42); backdrop-filter: blur(2px); }
+  .dlg-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 16px 20px; border-bottom: 1px solid var(--line);
+  }
+  .dlg-head h3 { margin: 0; font-size: 16px; font-weight: 700; }
+  .dlg-body { padding: 18px 20px; max-height: 74vh; overflow-y: auto; }
+  .dlg-foot {
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+    padding: 12px 20px; border-top: 1px solid var(--line); background: var(--surface-2);
+  }
+
+  /* Mode Picker Dialog (Visual Scent) */
+  .pick-files {
+    font-size: 13px; color: var(--text-2); background: var(--surface-2);
+    border: 1px solid var(--line); border-radius: var(--radius-sm);
+    padding: 8px 11px; margin-bottom: 14px; word-break: break-all;
+  }
+  .pick-files .pf-more { margin-top: 6px; font-size: 12px; color: var(--muted); }
   .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .choice {
-    text-align: left; padding: 16px; border-radius: 12px; display: flex; flex-direction: column; gap: 4px;
+    text-align: left; padding: 14px; border-radius: 12px;
+    display: flex; flex-direction: column; align-items: stretch; gap: 10px;
+    white-space: normal; position: relative; background: var(--surface);
   }
-  .choice:hover, .choice:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
-  .choice b { font-size: 16px; }
-  .pick-opt { display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 14px; cursor: pointer; }
-  .pick-opt input { width: auto; margin: 0; }
-  .pick-opt small { color: var(--muted); }
-  .choice span { font-size: 12px; color: var(--muted); }
-  h2 { font-size: 15px; color: var(--muted); font-weight: 500; margin: 0 0 10px; }
-  .empty { color: var(--muted); text-align: center; padding: 24px; }
-  .job {
-    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-    padding: 14px 16px; margin-bottom: 10px;
+  .choice:hover, .choice:focus-visible {
+    border-color: var(--accent); background: var(--accent-soft); outline: none;
   }
-  .job .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-  .job .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .badge { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; font-weight: 400; }
-  .status { font-size: 13px; white-space: nowrap; }
-  .status.done { color: var(--ok); } .status.failed { color: var(--err); }
-  .bar { height: 6px; background: var(--line); border-radius: 3px; margin: 10px 0 6px; overflow: hidden; }
-  .bar > div { height: 100%; background: var(--accent); transition: width .4s; }
-  .job.done .bar > div { background: var(--ok); }
-  .detail { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .detail.err { color: var(--err); white-space: normal; }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; justify-content: flex-end; }
-  .actions button, .fetch button { white-space: nowrap; }
+  .choice.last-used { border-color: var(--accent-border); }
+  .choice-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .choice-head b { font-size: 15px; }
+  .choice-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .choice-out {
+    font-size: 11.5px; color: var(--text-2); background: var(--surface-2);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  /* Miniature book layout preview (Visual Information Scent) */
+  .mini-page {
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: 7px;
+    padding: 8px 9px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .mini-line { height: 5px; border-radius: 3px; background: var(--line-strong); }
+  .mini-line.zh { background: var(--accent); opacity: .75; }
+  .mini-line.en { background: var(--muted); opacity: .35; }
+  .mini-line.w90 { width: 92%; }
+  .mini-line.w75 { width: 74%; }
+  .mini-line.w60 { width: 58%; }
 
-  dialog {
-    border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text);
-    padding: 22px; width: min(480px, 92vw);
+  .pick-opt-box {
+    margin-top: 14px; padding: 10px 12px; border-radius: var(--radius-sm);
+    background: var(--surface-2); border: 1px solid var(--line);
   }
-  dialog::backdrop { background: rgba(0,0,0,.35); }
-  dialog h3 { margin: 0 0 14px; }
-  dialog label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
-  dialog input {
-    width: 100%; font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
-    background: var(--bg); color: var(--text);
+  .pick-opt {
+    display: flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer;
+    color: var(--text); font-weight: 500;
   }
-  dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
-  #checkMsg { font-size: 13px; margin-top: 12px; min-height: 1.2em; }
-  .path { font-size: 12px; color: var(--muted); margin-top: 10px; word-break: break-all; }
-  .sect { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; }
-  .sect h4 { margin: 0 0 6px; font-size: 14px; }
-  .sect p { font-size: 13px; margin: 6px 0; }
-  .sect a { color: var(--accent); }
-  .sect pre {
-    font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
-    padding: 8px 10px; margin: 6px 0 0; overflow-x: auto;
-  }
-  #xyzStatus.ok, #ytStatus.ok { color: var(--ok); } #xyzStatus.missing, #ytStatus.missing { color: var(--err); }
+  .pick-opt input { width: auto; margin: 0; accent-color: var(--accent); }
+  .pick-opt small { color: var(--muted); font-weight: 400; }
 
-  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
-  .tabs button {
-    border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none;
-    padding: 8px 14px; color: var(--muted); margin-bottom: -1px;
+  /* Settings Dialog (Segmented Progressive Disclosure) */
+  .stabs {
+    display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--line);
+    background: var(--surface-2);
   }
-  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  .stabs button {
+    border: none; border-bottom: 2px solid transparent; border-radius: 0;
+    background: transparent; color: var(--muted); padding: 7px 12px 9px; font-size: 13.5px;
+    margin-bottom: -1px;
+  }
+  .stabs button:hover { color: var(--text); background: transparent; }
+  .stabs button[aria-selected="true"] {
+    color: var(--text); border-bottom-color: var(--accent); font-weight: 600;
+  }
+  .field { margin-bottom: 13px; }
+  .field:last-child { margin-bottom: 0; }
+  .field-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 5px;
+  }
+  .field label { font-size: 13px; font-weight: 500; color: var(--text-2); margin: 0; }
+  .src-tag {
+    font-size: 11px; color: var(--muted); background: var(--surface-2);
+    border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px;
+  }
+  .field input {
+    width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line);
+    border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text);
+  }
+  .field input:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+  .field-hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
 
-  .fetch { display: flex; gap: 8px; margin-bottom: 8px; }
-  .fetch input {
-    flex: 1; font: inherit; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px;
-    background: var(--card); color: var(--text); min-width: 0;
+  .temp-control {
+    display: flex; align-items: center; gap: 10px;
   }
-  .fetch input:focus, .fetch select:focus { outline: none; border-color: var(--accent); }
-  .fetch select {
-    font: inherit; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px;
-    background: var(--card); color: var(--text);
+  .temp-control input[type="range"] {
+    flex: 1; padding: 0; border: none; background: transparent;
+    accent-color: var(--accent); cursor: pointer;
   }
-  .fetch-hint { font-size: 13px; color: var(--muted); margin-bottom: 30px; }
-  .fetch-hint code { font-size: 12px; }
-  .fetch-hint.err { color: var(--err); }
-  .preview {
-    margin: 10px 0 0; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word;
-    font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-    background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px;
+  .temp-control input[type="range"]:focus { background: transparent; }
+  .temp-control input[type="number"] {
+    width: 78px; flex: none; text-align: center;
   }
+  .temp-presets {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px;
+  }
+  .temp-preset {
+    font-size: 12px; padding: 3px 9px; border-radius: 999px;
+    background: var(--surface-2); color: var(--text-2); border: 1px solid var(--line);
+  }
+  .temp-preset:hover:not(:disabled) {
+    border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft);
+  }
+  .temp-preset.active {
+    background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border);
+    font-weight: 500;
+  }
+
+  .check-row {
+    display: flex; align-items: center; gap: 10px; margin-top: 14px; flex-wrap: wrap;
+  }
+  #checkMsg { font-size: 13px; flex: 1; min-width: 160px; }
+
+  /* Collapsible disclosure panel inside dialogs */
+  details.panel-disc {
+    margin-top: 16px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--surface-2); overflow: hidden;
+  }
+  details.panel-disc > summary {
+    list-style: none; cursor: pointer; padding: 10px 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    font-size: 13px; font-weight: 500; color: var(--text); user-select: none;
+  }
+  details.panel-disc > summary::-webkit-details-marker { display: none; }
+  details.panel-disc > summary:hover { background: var(--surface-hover); }
+  details.panel-disc > summary .sum-left { display: inline-flex; align-items: center; gap: 6px; }
+  details.panel-disc > summary .chev { color: var(--muted); transition: transform .15s; }
+  details.panel-disc[open] > summary .chev { transform: rotate(90deg); }
+  details.panel-disc .disc-body {
+    padding: 12px; border-top: 1px solid var(--line); background: var(--surface);
+  }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+  .status-card {
+    display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px;
+    border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2);
+    margin-bottom: 12px;
+  }
+  .status-card.ok { background: var(--ok-soft); border-color: var(--ok-border); }
+  .status-card.missing { background: var(--warn-soft); border-color: var(--warn-border); }
+  .status-card strong { display: block; font-size: 13.5px; }
+  .status-card span { display: block; font-size: 12px; color: var(--text-2); margin-top: 2px; word-break: break-all; }
+
+  .code-block { position: relative; margin-top: 8px; }
+  .code-block pre {
+    font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 64px 10px 11px; margin: 0; overflow-x: auto; color: var(--text);
+  }
+  .code-block .copy-cmd {
+    position: absolute; top: 6px; right: 6px; font-size: 11.5px; padding: 3px 8px;
+  }
+  .path-note { font-size: 12px; color: var(--muted); margin-top: 10px; word-break: break-all; }
+  .disc-body a { color: var(--accent); text-decoration: none; }
+  .disc-body a:hover { text-decoration: underline; }
 
   #toast {
-    position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--text); color: var(--bg);
-    padding: 8px 16px; border-radius: 9px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none;
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(6px);
+    background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 999px;
+    font-size: 13.5px; opacity: 0; transition: opacity .18s, transform .18s; pointer-events: none;
+    box-shadow: var(--shadow-md); z-index: 60;
   }
-  #toast.show { opacity: .92; }
+  #toast.show { opacity: .95; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 580px) {
+    main { padding: 20px 14px 72px; }
+    .choices, .grid-2 { grid-template-columns: 1fr; }
+    .fetch { flex-wrap: wrap; }
+    .fetch input { flex: 1 1 100%; }
+    .fetch select, .fetch button { flex: 1; }
+    .filter-input { width: 100%; }
+  }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>EPUB 中译<small>英文电子书 → 简体中文 · 播客 / YouTube 字幕</small></h1>
-    <button id="openSettings">设置</button>
+    <div class="brand">
+      <h1>EPUB 中译</h1>
+      <div class="tagline">英文电子书翻译 · 小宇宙 / YouTube 字幕本地工作台</div>
+    </div>
+    <button id="openSettings" type="button" title="配置翻译模型、播客工具与代理">
+      <span class="dot" id="envDot"></span>
+      <span class="env-label" id="envLabel">检查配置…</span>
+      <span class="env-sep">|</span>
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <span>设置</span>
+    </button>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="epub" aria-selected="true">EPUB 翻译</button>
-    <button role="tab" data-tab="podcast" aria-selected="false">播客字幕</button>
-    <button role="tab" data-tab="youtube" aria-selected="false">YouTube 字幕</button>
+  <nav class="tabs" role="tablist" aria-label="工作区切换">
+    <button role="tab" data-tab="epub" aria-selected="true">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+      <span>EPUB 翻译</span>
+      <span class="dot pulse" id="epubPulse" hidden title="有任务正在翻译"></span>
+      <span class="tab-count num" id="count-epub" hidden>0</span>
+      <span class="tab-alert" id="alert-epub" hidden title="需要配置 API Key"></span>
+    </button>
+    <button role="tab" data-tab="podcast" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      <span>播客字幕</span>
+      <span class="tab-count num" id="count-podcasts" hidden>0</span>
+      <span class="tab-alert" id="alert-podcast" hidden title="本机未安装 xyz"></span>
+    </button>
+    <button role="tab" data-tab="youtube" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+      <span>YouTube 字幕</span>
+      <span class="tab-count num" id="count-youtube" hidden>0</span>
+      <span class="tab-alert" id="alert-youtube" hidden title="缺少 youtube-transcript-api"></span>
+    </button>
   </nav>
 
+  <!-- ==================== EPUB TAB ==================== -->
   <section id="tab-epub">
-  <div id="keyBanner" class="banner" hidden>
-    <span>还没有配置 API Key，翻译前需要先设置。</span>
-    <button class="primary" id="bannerSettings">去设置</button>
-  </div>
+    <div id="keyBanner" class="banner" hidden>
+      <div class="banner-copy">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <div>
+          <strong>尚未配置翻译 API Key</strong>
+          <span>先填入模型密钥后即可自动翻译上传的 EPUB 电子书。</span>
+        </div>
+      </div>
+      <button class="primary sm" id="bannerSettings" type="button">配置 API Key</button>
+    </div>
 
-  <div id="drop" tabindex="0" role="button" aria-label="选择或拖入 EPUB 文件">
-    <div class="big">把 EPUB 文件拖到这里</div>
-    <div class="hint">或点击选择文件 · 可一次放入多本，按顺序翻译</div>
-    <input type="file" id="file" accept=".epub,application/epub+zip" multiple hidden>
-  </div>
+    <div id="drop" tabindex="0" role="button" aria-label="选择或拖入 EPUB 文件">
+      <div class="drop-ico" aria-hidden="true">
+        <svg class="ico" style="width:20px;height:20px" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      </div>
+      <div class="big" id="dropTitle">把 EPUB 文件拖到这里</div>
+      <div class="hint" id="dropHint">或点击选择文件 · 支持批量放入，按顺序翻译并自动保存断点</div>
+      <div class="drop-scent" id="dropScent">
+        <span class="pill" id="scentMode">上次格式：仅中文</span>
+        <span class="pill" id="scentModel">引擎：读取中…</span>
+        <span class="pill">输出：可下载 .epub</span>
+      </div>
+      <input type="file" id="file" accept=".epub,application/epub+zip" multiple hidden>
+    </div>
 
-  <h2>任务</h2>
-  <div id="jobs"><div class="empty">还没有任务</div></div>
+    <div class="list-bar">
+      <h2>翻译任务 <span class="tab-count num" id="jobsTotalBadge" hidden>0</span></h2>
+      <span class="pill" id="jobsSummaryPill" hidden></span>
+    </div>
+    <div id="jobs">
+      <div class="empty">
+        <strong>还没有翻译任务</strong>
+        <span>拖入一本英文 .epub，即可选择「仅中文」或「中英对照」开始翻译。</span>
+      </div>
+    </div>
   </section>
 
+  <!-- ==================== PODCAST TAB ==================== -->
   <section id="tab-podcast" data-kind="podcasts" hidden>
-  <form class="fetch">
-    <input name="url" type="text" placeholder="粘贴小宇宙单集链接，如 https://www.xiaoyuzhoufm.com/episode/…" autocomplete="off">
-    <button class="primary">抓取字幕</button>
-  </form>
-  <div id="xyzBanner" class="banner" hidden>
-    <span>本机还没有小宇宙命令行 xyz，抓取字幕前需要先安装并登录。</span>
-    <button class="primary open-settings">查看配置方法</button>
-  </div>
-  <div class="fetch-hint" data-msg>用本机的 <code>xyz</code> 命令行抓取小宇宙官方文稿，不消耗翻译 API 额度。</div>
+    <div id="xyzBanner" class="banner" hidden>
+      <div class="banner-copy">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <div>
+          <strong>本机未检测到小宇宙命令行 xyz</strong>
+          <span>抓取小宇宙官方文稿前，需要先安装并登录一次 xyz。</span>
+        </div>
+      </div>
+      <button class="primary sm open-settings" data-section="podcast" type="button">查看安装步骤</button>
+    </div>
 
-  <h2>字幕</h2>
-  <div data-list><div class="empty">还没有抓取过字幕</div></div>
+    <div class="fetch-card">
+      <div class="fetch-head">
+        <span class="fetch-title">抓取小宇宙单集字幕</span>
+        <div class="fetch-meta">
+          <span class="pill ok">免费 · 不耗翻译 API</span>
+          <span class="pill">支持导出 MD / 时间码 TXT</span>
+        </div>
+      </div>
+      <form class="fetch">
+        <input name="url" type="text" placeholder="粘贴小宇宙单集链接或 24 位 ID，如 xiaoyuzhoufm.com/episode/…" autocomplete="off">
+        <button class="primary" type="submit">抓取字幕</button>
+      </form>
+      <div class="scent-bar">
+        <div class="scent-msg" data-msg>粘贴分享文案或链接即可自动提取单集 ID，抓取小宇宙官方转录文稿。</div>
+      </div>
+      <details class="inline-help">
+        <summary>
+          <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          抓取规则与导出说明
+        </summary>
+        <div class="help-body">
+          <ul>
+            <li>调用本机 <code>xyz</code> 获取小宇宙官方文稿，按标点自动合并碎片为完整段落。</li>
+            <li>支持直接粘贴带文字的 App 分享口令，自动识别其中的单集链接。</li>
+            <li>导出提供 <strong>Markdown</strong>（含播客信息与加粗时间码）与 <strong>时间码 TXT</strong> 两种格式。</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+
+    <div class="list-bar">
+      <h2>已抓取字幕 <span class="tab-count num" data-count hidden>0</span></h2>
+      <input class="filter-input" data-filter type="search" placeholder="筛选标题或播客名…" hidden>
+    </div>
+    <div data-list>
+      <div class="empty">
+        <strong>还没有抓取过播客字幕</strong>
+        <span>粘贴一条小宇宙单集链接，抓取后可在线阅读、复制 Markdown 或导出文件。</span>
+      </div>
+    </div>
   </section>
 
+  <!-- ==================== YOUTUBE TAB ==================== -->
   <section id="tab-youtube" data-kind="youtube" hidden>
-  <form class="fetch">
-    <input name="url" type="text" placeholder="粘贴 YouTube 视频链接，如 https://www.youtube.com/watch?v=…" autocomplete="off">
-    <select name="lang" aria-label="字幕语言" title="字幕语言">
-      <option value="auto">原始字幕</option>
-      <option value="en">英文</option>
-      <option value="zh">中文</option>
-    </select>
-    <button class="primary">抓取字幕</button>
-  </form>
-  <div id="ytBanner" class="banner" hidden>
-    <span>当前运行的 epub-zh 缺少 youtube-transcript-api，抓取前需要重新安装一次。</span>
-    <button class="primary open-settings">查看方法</button>
-  </div>
-  <div class="fetch-hint" data-msg>优先人工字幕，没有就用自动生成的；选“中文”而视频没有中文字幕时，会尝试 YouTube 机翻。不消耗翻译 API 额度。</div>
+    <div id="ytBanner" class="banner" hidden>
+      <div class="banner-copy">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <div>
+          <strong>缺少 youtube-transcript-api 依赖</strong>
+          <span>当前运行的 epub-zh 环境需要重新安装一次依赖后才能抓取 YouTube 字幕。</span>
+        </div>
+      </div>
+      <button class="primary sm open-settings" data-section="youtube" type="button">查看修复命令</button>
+    </div>
 
-  <h2>字幕</h2>
-  <div data-list><div class="empty">还没有抓取过字幕</div></div>
+    <div class="fetch-card">
+      <div class="fetch-head">
+        <span class="fetch-title">抓取 YouTube 视频字幕</span>
+        <div class="fetch-meta">
+          <span class="pill ok">免费 · 不耗翻译 API</span>
+          <span class="pill" id="ytProxyPill" hidden>已启用代理</span>
+        </div>
+      </div>
+      <form class="fetch">
+        <input name="url" type="text" placeholder="粘贴 YouTube 链接（watch / youtu.be / shorts）或 11 位 ID…" autocomplete="off">
+        <select name="lang" aria-label="目标字幕语言" title="目标字幕语言">
+          <option value="auto">原始字幕</option>
+          <option value="en">英文</option>
+          <option value="zh">中文</option>
+        </select>
+        <button class="primary" type="submit">抓取字幕</button>
+      </form>
+      <div class="scent-bar">
+        <div class="scent-msg" data-msg>优先抓取人工字幕，无则回退至自动生成字幕。</div>
+      </div>
+      <details class="inline-help">
+        <summary>
+          <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          字幕轨道选择与代理说明
+        </summary>
+        <div class="help-body">
+          <ul>
+            <li><strong>原始字幕</strong>：优先视频自带的人工字幕，其次自动生成字幕，成功率最高。</li>
+            <li><strong>英文 / 中文</strong>：优先该语言人工字幕，其次自动字幕；若缺失则尝试 YouTube 机翻。</li>
+            <li>若遇到连接超时或 IP 限制，可在「设置 → YouTube 字幕」中填写本地代理地址。</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+
+    <div class="list-bar">
+      <h2>已抓取字幕 <span class="tab-count num" data-count hidden>0</span></h2>
+      <input class="filter-input" data-filter type="search" placeholder="筛选标题或频道名…" hidden>
+    </div>
+    <div data-list>
+      <div class="empty">
+        <strong>还没有抓取过 YouTube 字幕</strong>
+        <span>粘贴任意带字幕的 YouTube 链接，即可按段落整理并导出为 Markdown 或时间码 TXT。</span>
+      </div>
+    </div>
   </section>
 </main>
 
-<dialog id="modePick">
-  <h3>翻译成哪种格式？</h3>
-  <div class="pick-files" id="pickFiles"></div>
-  <div class="choices">
-    <button class="choice" data-mode="zh"><b>仅中文</b><span>正文替换为中文译文</span></button>
-    <button class="choice" data-mode="bilingual"><b>中英对照</b><span>每段英文后跟一段中文</span></button>
+<!-- ==================== MODE PICKER DIALOG ==================== -->
+<dialog id="modePick" aria-labelledby="modePickTitle">
+  <div class="dlg-head">
+    <h3 id="modePickTitle">选择翻译输出格式</h3>
+    <button type="button" class="subtle icon-only" id="pickCloseX" aria-label="关闭">
+      <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
   </div>
-  <label class="pick-opt"><input type="checkbox" id="pickSkipRefs">跳过参考文献和索引<small>（保留英文原文，翻得更快）</small></label>
-  <div class="row"><button id="pickCancel">取消</button></div>
+  <div class="dlg-body">
+    <div class="pick-files" id="pickFiles"></div>
+    <div class="choices">
+      <button type="button" class="choice" data-mode="zh">
+        <div class="choice-head">
+          <b>仅中文</b>
+          <span class="pill accent" data-last-badge hidden>上次使用</span>
+        </div>
+        <div class="mini-page" aria-hidden="true">
+          <div class="mini-line zh w90"></div>
+          <div class="mini-line zh w75"></div>
+          <div class="mini-line zh w90"></div>
+          <div class="mini-line zh w60"></div>
+        </div>
+        <span class="choice-desc">正文直接替换为流畅简体中文，适合沉浸式通读。</span>
+        <div class="choice-out" id="outPreviewZh"></div>
+      </button>
+      <button type="button" class="choice" data-mode="bilingual">
+        <div class="choice-head">
+          <b>中英对照</b>
+          <span class="pill accent" data-last-badge hidden>上次使用</span>
+        </div>
+        <div class="mini-page" aria-hidden="true">
+          <div class="mini-line en w90"></div>
+          <div class="mini-line zh w75"></div>
+          <div class="mini-line en w90"></div>
+          <div class="mini-line zh w60"></div>
+        </div>
+        <span class="choice-desc">每段英文原句后紧跟中文译文，方便核对术语与精读。</span>
+        <div class="choice-out" id="outPreviewBi"></div>
+      </button>
+    </div>
+
+    <div class="pick-opt-box">
+      <label class="pick-opt">
+        <input type="checkbox" id="pickSkipRefs">
+        <span>跳过参考文献和索引</span>
+        <small>（保留英文原文，省时省额度）</small>
+      </label>
+      <details class="inline-help">
+        <summary>
+          <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          会自动跳过哪些章节？
+        </summary>
+        <div class="help-body">
+          自动识别书末的 Bibliography / References / Works Cited / Index 等章节并保留原文，正文与脚注仍正常翻译。
+        </div>
+      </details>
+    </div>
+  </div>
+  <div class="dlg-foot">
+    <button type="button" id="pickCancel">取消</button>
+  </div>
 </dialog>
 
-<dialog id="settings">
+<!-- ==================== SETTINGS DIALOG ==================== -->
+<dialog id="settings" aria-labelledby="settingsTitle">
   <form method="dialog" id="settingsForm">
-    <h3>设置</h3>
-    <label for="sKey">API Key <span id="keyNow"></span></label>
-    <input id="sKey" type="password" autocomplete="off" placeholder="留空则保持不变">
-    <label for="sBase">Base URL</label>
-    <input id="sBase" type="url" placeholder="https://api.deepseek.com/v1">
-    <label for="sModel">模型</label>
-    <input id="sModel" type="text">
-    <label for="sConc">同时请求数（1–32，遇到限流报错就调小）</label>
-    <input id="sConc" type="number" min="1" max="32">
-    <label for="sBatch">每次请求最多段落数（1–40）</label>
-    <input id="sBatch" type="number" min="1" max="40">
-    <div id="checkMsg"></div>
-    <div class="path">保存到 <span id="cfgPath"></span>（命令行和网页共用）</div>
-    <div class="sect">
-      <h4>小宇宙播客字幕</h4>
-      <p id="xyzStatus"></p>
-      <p>“播客字幕”用本机的小宇宙命令行 <code>xyz</code> 抓取。没有的话，按
-        <a id="xyzRepo" target="_blank" rel="noopener"></a> 的说明安装并登录：</p>
-      <pre>uv tool install git+https://github.com/lima1217/xiaoyuzhou
+    <div class="dlg-head">
+      <h3 id="settingsTitle">设置</h3>
+      <button type="button" class="subtle icon-only" id="settingsCloseX" aria-label="关闭">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="stabs" role="tablist" aria-label="设置分类">
+      <button type="button" role="tab" data-stab="llm" aria-selected="true">
+        <span class="dot" id="sDotLlm"></span>EPUB 翻译
+      </button>
+      <button type="button" role="tab" data-stab="podcast" aria-selected="false">
+        <span class="dot" id="sDotPodcast"></span>播客字幕
+      </button>
+      <button type="button" role="tab" data-stab="youtube" aria-selected="false">
+        <span class="dot" id="sDotYoutube"></span>YouTube 字幕
+      </button>
+    </div>
+
+    <div class="dlg-body">
+      <!-- Panel 1: LLM API -->
+      <div id="spanel-llm">
+        <div class="field">
+          <div class="field-head">
+            <label for="sKey">API Key <span id="keyNow" style="font-weight:400;color:var(--muted)"></span></label>
+            <span class="src-tag" id="srcKey" hidden></span>
+          </div>
+          <input id="sKey" type="password" autocomplete="off" placeholder="留空则保持当前密钥不变">
+        </div>
+        <div class="field">
+          <div class="field-head">
+            <label for="sModel">模型</label>
+            <span class="src-tag" id="srcModel" hidden></span>
+          </div>
+          <input id="sModel" type="text" placeholder="deepseek-flash">
+        </div>
+        <div class="field">
+          <div class="field-head">
+            <label for="sBase">Base URL</label>
+            <span class="src-tag" id="srcBase" hidden></span>
+          </div>
+          <input id="sBase" type="url" placeholder="https://api.deepseek.com/v1">
+        </div>
+        <div class="field">
+          <div class="field-head">
+            <label for="sTemp">翻译温度（0.0–2.0）</label>
+            <span class="src-tag" id="srcTemp" hidden></span>
+          </div>
+          <div class="temp-control">
+            <input id="sTempRange" type="range" min="0" max="2" step="0.1" aria-label="翻译温度滑块">
+            <input id="sTemp" class="num" type="number" min="0" max="2" step="0.1" placeholder="1.3">
+          </div>
+          <div class="temp-presets" role="group" aria-label="常用温度预设">
+            <button type="button" class="temp-preset num" data-temp="0.3">0.3 严谨直译</button>
+            <button type="button" class="temp-preset num" data-temp="1.0">1.0 均衡</button>
+            <button type="button" class="temp-preset num" data-temp="1.3">1.3 DeepSeek 推荐</button>
+            <button type="button" class="temp-preset num" data-temp="1.5">1.5 灵动润色</button>
+          </div>
+          <div class="field-hint">数值越低越忠实稳定，越高表达越自然灵活；DeepSeek 官方翻译建议 1.3。</div>
+        </div>
+
+        <div class="check-row">
+          <button type="button" class="sm" id="checkBtn">测试连接</button>
+          <div id="checkMsg"></div>
+        </div>
+
+        <details class="panel-disc" id="advLlm">
+          <summary>
+            <span class="sum-left">
+              <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              高级性能参数与配置路径
+            </span>
+            <span class="pill num" id="advLlmScent">并发 8 · 每批 40 段</span>
+          </summary>
+          <div class="disc-body">
+            <div class="grid-2">
+              <div class="field">
+                <div class="field-head">
+                  <label for="sConc">同时请求数（1–32）</label>
+                </div>
+                <input id="sConc" type="number" min="1" max="32">
+                <div class="field-hint">遇到限流报错可适当调小</div>
+              </div>
+              <div class="field">
+                <div class="field-head">
+                  <label for="sBatch">每批段落数（1–40）</label>
+                </div>
+                <input id="sBatch" type="number" min="1" max="40">
+                <div class="field-hint">每次请求合并的段落上限</div>
+              </div>
+            </div>
+            <div class="path-note">配置文件：<code id="cfgPath"></code>（命令行与网页共用）</div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Panel 2: Podcast (xyz) -->
+      <div id="spanel-podcast" hidden>
+        <div class="status-card" id="xyzCard">
+          <span class="dot" id="xyzDot" style="margin-top:5px"></span>
+          <div>
+            <strong id="xyzStatusTitle">检查中…</strong>
+            <span id="xyzStatus"></span>
+          </div>
+        </div>
+
+        <details class="panel-disc" id="xyzGuide">
+          <summary>
+            <span class="sum-left">
+              <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              安装与登录 xyz 步骤
+            </span>
+            <span class="pill">终端运行</span>
+          </summary>
+          <div class="disc-body">
+            <p style="margin:0 0 8px;font-size:13px;color:var(--text-2)">
+              “播客字幕”通过本机的小宇宙命令行 <code>xyz</code> 抓取。详细说明见
+              <a id="xyzRepo" target="_blank" rel="noopener"></a>：
+            </p>
+            <div class="code-block">
+              <pre id="xyzCmd">uv tool install git+https://github.com/lima1217/xiaoyuzhou
 xyz send-code &lt;手机号&gt;
 xyz login &lt;手机号&gt; &lt;验证码&gt;</pre>
-      <p class="path">装好后重新打开设置即可看到状态，无需重启服务。</p>
+              <button type="button" class="sm copy-cmd" data-copy="xyzCmd">复制</button>
+            </div>
+            <div class="path-note">安装完成后重新打开设置即可刷新状态，无需重启服务。</div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Panel 3: YouTube -->
+      <div id="spanel-youtube" hidden>
+        <div class="status-card" id="ytCard">
+          <span class="dot" id="ytDot" style="margin-top:5px"></span>
+          <div>
+            <strong id="ytStatusTitle">检查中…</strong>
+            <span id="ytStatus"></span>
+          </div>
+        </div>
+
+        <details class="panel-disc" id="ytInstallBox" hidden>
+          <summary>
+            <span class="sum-left">
+              <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              重新安装依赖步骤
+            </span>
+            <span class="pill warn">需要修复</span>
+          </summary>
+          <div class="disc-body">
+            <p style="margin:0 0 8px;font-size:13px;color:var(--text-2)">
+              在 epub-zh 仓库目录运行下面的命令，再重启 <code>epub-zh serve</code>：
+            </p>
+            <div class="code-block">
+              <pre id="ytInstallCmd">uv tool install --reinstall -e .</pre>
+              <button type="button" class="sm copy-cmd" data-copy="ytInstallCmd">复制</button>
+            </div>
+          </div>
+        </details>
+
+        <div class="field" style="margin-top:14px">
+          <div class="field-head">
+            <label for="sYtProxy">YouTube 网络代理（可选）</label>
+            <span class="src-tag" id="ytProxyState">直连</span>
+          </div>
+          <input id="sYtProxy" type="text" autocomplete="off" placeholder="http://127.0.0.1:7890（留空表示直连）">
+          <div class="field-hint">仅在连不上 YouTube 或提示 IP 被限制时填写，保存后立即生效。</div>
+        </div>
+      </div>
     </div>
-    <div class="sect">
-      <h4>YouTube 字幕</h4>
-      <p id="ytStatus"></p>
-      <p id="ytInstall" hidden>在 epub-zh 仓库目录运行下面的命令，再重启 <code>epub-zh serve</code>：</p>
-      <pre id="ytInstallCmd" hidden>uv tool install --reinstall -e .</pre>
-      <label for="sYtProxy">代理（可选，连不上 YouTube 或提示 IP 被限制时填写）</label>
-      <input id="sYtProxy" type="text" autocomplete="off" placeholder="http://127.0.0.1:7890，留空表示直连">
-    </div>
-    <div class="row">
-      <button type="button" id="checkBtn">测试连接</button>
-      <button value="cancel" formnovalidate>关闭</button>
-      <button type="button" class="primary" id="saveBtn">保存</button>
+
+    <div class="dlg-foot">
+      <button type="button" id="settingsCancel">关闭</button>
+      <button type="button" class="primary" id="saveBtn">保存设置</button>
     </div>
   </form>
 </dialog>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
-const $ = (s) => document.querySelector(s);
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+
 const STATUS = { queued: "排队中", running: "翻译中", done: "已完成", failed: "失败", cancelled: "已取消" };
 const MODE = { zh: "仅中文", bilingual: "中英对照" };
+const SOURCE_LABEL = {
+  cli: "命令行参数",
+  env: "环境变量",
+  project: "项目配置",
+  user: "配置文件",
+  default: "默认值",
+};
+const YT_LANG_HINT = {
+  auto: "将抓取视频原始字幕（优先人工字幕，无则自动生成）。",
+  en: "将优先抓取英文字幕，缺失时尝试 YouTube 英文机翻。",
+  zh: "将优先抓取中文字幕，缺失时尝试 YouTube 中文机翻。",
+};
+
 let jobs = [];
+let lastJobsSig = "";
 let settings = null;
+let currentTab = "epub";
+let openMenuId = null;
+const openJobDetails = new Set();
+const openJobErrors = new Set();
 
 function toast(msg) {
   const t = $("#toast");
-  t.textContent = msg; t.classList.add("show");
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), 2600);
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 2600);
 }
 
 async function api(path, opts = {}) {
@@ -277,39 +1115,208 @@ async function api(path, opts = {}) {
   return body;
 }
 
-// ---------- upload ----------
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v != null && v !== false) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids) {
+    if (k != null && k !== false) n.append(k);
+  }
+  return n;
+}
+
+function ico(paths) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "ico");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = paths;
+  return svg;
+}
+
+const ICONS = {
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/>',
+  more: '<circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+  ext: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  play: '<polygon points="5 3 19 12 5 21 5 3"/>',
+  info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
+  fileTxt: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+};
+
+function relTime(ts) {
+  if (!ts) return "";
+  const diff = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (diff < 60) return "刚刚";
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  const d = new Date(ts * 1000);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function dur(sec) {
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const mm = String(m).padStart(2, "0"), ss = String(s).padStart(2, "0");
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function download(url) {
+  const a = el("a", { href: url, download: "" });
+  document.body.append(a); a.click(); a.remove();
+}
+
+// Close any open overflow menu on outside click or Esc
+function closeMenus() {
+  if (!openMenuId) return;
+  openMenuId = null;
+  $$(".menu-pop").forEach((m) => (m.hidden = true));
+  $$("[data-menu-btn]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".menu-wrap")) closeMenus();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeMenus();
+});
+
+function buildMenu(id, items) {
+  const pop = el("div", { class: "menu-pop", role: "menu", hidden: openMenuId !== id });
+  for (const item of items) {
+    if (item === "---") {
+      pop.append(el("div", { class: "menu-sep" }));
+      continue;
+    }
+    pop.append(el("button", {
+      type: "button",
+      role: "menuitem",
+      class: `menu-item${item.danger ? " danger" : ""}`,
+      onclick: (e) => {
+        e.stopPropagation();
+        closeMenus();
+        item.action();
+      },
+    },
+      ico(ICONS[item.icon]),
+      el("span", { class: "mi-copy" },
+        el("span", {}, item.label),
+        item.sub ? el("span", { class: "mi-sub" }, item.sub) : null,
+      ),
+    ));
+  }
+  const btn = el("button", {
+    type: "button",
+    class: "sm icon-only",
+    "data-menu-btn": id,
+    "aria-label": "更多操作",
+    "aria-haspopup": "menu",
+    "aria-expanded": String(openMenuId === id),
+    title: "更多操作",
+    onclick: (e) => {
+      e.stopPropagation();
+      const willOpen = openMenuId !== id;
+      closeMenus();
+      if (willOpen) {
+        openMenuId = id;
+        const rect = btn.getBoundingClientRect();
+        pop.classList.toggle("drop-up", window.innerHeight - rect.bottom < 190 && rect.top > 190);
+        pop.hidden = false;
+        btn.setAttribute("aria-expanded", "true");
+      }
+    },
+  }, ico(ICONS.more));
+  return el("div", { class: "menu-wrap" }, btn, pop);
+}
+
+// ---------- Dropzone Scent ----------
+function updateDropScent() {
+  const mode = localStorage.getItem("epub-zh-mode") || "zh";
+  const skip = localStorage.getItem("epub-zh-skip-refs") === "1";
+  $("#scentMode").textContent = `上次格式：${MODE[mode] || mode}${skip ? " · 跳过参考文献" : ""}`;
+  const mPill = $("#scentModel");
+  if (!settings) {
+    mPill.className = "pill";
+    mPill.textContent = "引擎：读取中…";
+  } else if (settings.has_key) {
+    mPill.className = "pill ok";
+    mPill.textContent = `引擎：${settings.model} · 温度 ${settings.temperature ?? 1.3}`;
+  } else {
+    mPill.className = "pill warn";
+    mPill.textContent = "引擎：待配置 API Key";
+  }
+}
+
+// ---------- Upload & Mode Picker ----------
 const drop = $("#drop"), fileInput = $("#file");
 drop.addEventListener("click", () => fileInput.click());
-drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") fileInput.click(); });
+drop.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
+});
 fileInput.addEventListener("change", () => { upload([...fileInput.files]); fileInput.value = ""; });
 
 let dragDepth = 0;
-window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
-window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+function setDragging(active) {
+  document.body.classList.toggle("dragging", active);
+  $("#dropTitle").textContent = active ? "松开鼠标，选择翻译格式" : "把 EPUB 文件拖到这里";
+}
+window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; setDragging(true); });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; setDragging(false); } });
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => {
-  e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
+  e.preventDefault(); dragDepth = 0; setDragging(false);
   upload([...e.dataTransfer.files]);
 });
 
-// Ask zh / bilingual for each drop; resolves to the mode, or null if cancelled.
+function predictedName(filename, mode) {
+  const stem = filename.toLowerCase().endsWith(".epub") ? filename.slice(0, -5) : filename;
+  return `${stem}（${mode === "bilingual" ? "中英对照" : "中文版"}）.epub`;
+}
+
 function pickMode(files) {
   const dlg = $("#modePick");
-  $("#pickFiles").textContent = files.length === 1 ? files[0].name : `${files.length} 本：` + files.map((f) => f.name).join("、");
+  const pf = $("#pickFiles");
+  if (files.length === 1) {
+    pf.replaceChildren(el("strong", {}, files[0].name));
+  } else {
+    const shown = files.slice(0, 3).map((f) => f.name).join("、");
+    const extra = files.length > 3 ? ` 等共 ${files.length} 本` : "";
+    pf.replaceChildren(
+      el("strong", {}, `已选 ${files.length} 本电子书`),
+      el("div", { class: "pf-more" }, shown + extra),
+    );
+  }
+  const sample = files[0].name;
+  $("#outPreviewZh").textContent = `输出：${predictedName(sample, "zh")}`;
+  $("#outPreviewBi").textContent = `输出：${predictedName(sample, "bilingual")}`;
+
   const last = localStorage.getItem("epub-zh-mode") || "zh";
   $("#pickSkipRefs").checked = localStorage.getItem("epub-zh-skip-refs") === "1";
+  $$(".choice", dlg).forEach((b) => {
+    const isLast = b.dataset.mode === last;
+    b.classList.toggle("last-used", isLast);
+    const badge = $("[data-last-badge]", b);
+    if (badge) badge.hidden = !isLast;
+  });
+
   return new Promise((resolve) => {
     const done = (mode) => {
       dlg.removeEventListener("close", onClose);
       if (dlg.open) dlg.close();
       resolve(mode);
     };
-    const onClose = () => done(null); // Esc
+    const onClose = () => done(null);
     dlg.addEventListener("close", onClose);
-    dlg.querySelectorAll(".choice").forEach((b) => (b.onclick = () => done(b.dataset.mode)));
+    $$(".choice", dlg).forEach((b) => (b.onclick = () => done(b.dataset.mode)));
     $("#pickCancel").onclick = () => done(null);
+    $("#pickCloseX").onclick = () => done(null);
     dlg.showModal();
-    dlg.querySelector(`.choice[data-mode="${last}"]`).focus();
+    $(`.choice[data-mode="${last}"]`, dlg)?.focus();
   });
 }
 
@@ -323,77 +1330,250 @@ async function upload(files) {
   const skipRefs = $("#pickSkipRefs").checked;
   localStorage.setItem("epub-zh-mode", mode);
   localStorage.setItem("epub-zh-skip-refs", skipRefs ? "1" : "0");
-  if (settings && !settings.has_key) openSettings();
+  updateDropScent();
+  if (settings && !settings.has_key) openSettings("llm");
   for (const f of epubs) {
     try {
       const qs = new URLSearchParams({ mode, filename: f.name, skip_refs: skipRefs ? "1" : "0" });
       await api(`/api/jobs?${qs}`, { method: "POST", body: f, headers: { "Content-Type": "application/epub+zip" } });
-      toast(`已加入：${f.name}`);
+      toast(`已加入队列：${f.name}`);
     } catch (err) {
       toast(`${f.name}：${err.message}`);
     }
   }
-  refresh();
+  refresh(true);
 }
 
-// ---------- jobs ----------
-function el(tag, attrs = {}, ...kids) {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else if (v != null) n.setAttribute(k, v);
+// ---------- Jobs Rendering (Progressive Disclosure + Scent) ----------
+function updateTabJobScent() {
+  const running = jobs.find((j) => j.status === "running");
+  const activeCount = jobs.filter((j) => j.status === "running" || j.status === "queued").length;
+  const doneCount = jobs.filter((j) => j.status === "done").length;
+
+  $("#epubPulse").hidden = !running;
+  const badge = $("#count-epub");
+  badge.hidden = !jobs.length;
+  badge.textContent = String(jobs.length);
+
+  const totalBadge = $("#jobsTotalBadge");
+  totalBadge.hidden = !jobs.length;
+  totalBadge.textContent = String(jobs.length);
+
+  const summary = $("#jobsSummaryPill");
+  if (!jobs.length) {
+    summary.hidden = true;
+  } else {
+    const parts = [];
+    if (activeCount) parts.push(`${activeCount} 进行中`);
+    if (doneCount) parts.push(`${doneCount} 已完成`);
+    const failedCount = jobs.length - activeCount - doneCount;
+    if (failedCount) parts.push(`${failedCount} 待继续`);
+    summary.textContent = parts.join(" · ");
+    summary.hidden = false;
   }
-  for (const k of kids) n.append(k);
-  return n;
+
+  document.title = running
+    ? `(${Math.round(running.percent)}%) EPUB 中译`
+    : "EPUB 中译 · 字幕工作台";
 }
 
-function render() {
-  const box = $("#jobs");
-  if (!jobs.length) { box.replaceChildren(el("div", { class: "empty" }, "还没有任务")); return; }
-  box.replaceChildren(...jobs.map((j) => {
-    const actions = [];
-    if (j.status === "done") actions.push(el("button", { class: "primary", onclick: () => save(j) }, "保存到本地"));
-    if (j.status === "failed" || j.status === "cancelled")
-      actions.push(el("button", { class: "primary", onclick: () => act(j, "resume") }, "继续"));
-    if (j.status === "running" || j.status === "queued")
-      actions.push(el("button", { onclick: () => act(j, "cancel") }, "取消"));
-    if (j.status !== "running")
-      actions.push(el("button", { class: "danger", onclick: () => remove(j) }, "删除"));
+function renderStageStepper(j) {
+  const stage = !j.docs_total ? 0 : j.docs_done >= j.docs_total ? 2 : 1;
+  const labels = ["解包", "翻译正文", "打包输出"];
+  const wrap = el("span", { class: "stage-steps" });
+  labels.forEach((lbl, idx) => {
+    if (idx > 0) wrap.append(el("span", { class: "stage-arr" }, "→"));
+    const cls = idx < stage ? "done" : idx === stage ? "active" : "";
+    wrap.append(el("span", { class: `stage-step ${cls}` }, lbl));
+  });
+  return wrap;
+}
 
-    let detail;
-    if (j.status === "failed" && j.error) detail = el("div", { class: "detail err" }, j.error);
-    else if (j.status === "running") detail = el("div", { class: "detail" },
-      !j.docs_total ? "正在解包…"
-        : j.docs_done >= j.docs_total ? "正在打包…"
-        : `已完成 ${j.docs_done} / ${j.docs_total} 个文件` + (j.blocks_total ? ` · 段落 ${j.blocks_done} / ${j.blocks_total}` : ""));
-    else if (j.status === "done") detail = el("div", { class: "detail" }, j.download_name);
-    else detail = el("div", { class: "detail" }, j.docs_total ? `已完成 ${j.docs_done} / ${j.docs_total} 个文件` : "");
+function renderJobCard(j, queueIdx) {
+  const isDone = j.status === "done";
+  const isRunning = j.status === "running";
+  const isQueued = j.status === "queued";
+  const isPaused = j.status === "failed" || j.status === "cancelled";
 
-    return el("div", { class: `job ${j.status}` },
-      el("div", { class: "top" },
-        el("div", { class: "name", title: j.filename }, j.filename, el("span", { class: "badge" }, MODE[j.mode] || j.mode),
-          j.skip_refs ? el("span", { class: "badge" }, "跳过参考文献") : ""),
-        el("div", { class: `status ${j.status}` }, STATUS[j.status] + (j.status === "running" ? ` ${j.percent}%` : ""))),
+  // Primary display name: for done jobs, lead with the translated output title!
+  const heading = isDone ? j.download_name : j.filename;
+  const statusLabel = isRunning
+    ? `${STATUS.running} ${j.percent}%`
+    : isQueued && queueIdx > 0
+      ? `排队第 ${queueIdx} 位`
+      : STATUS[j.status] || j.status;
+
+  const subMeta = [
+    el("span", { class: "pill" }, MODE[j.mode] || j.mode),
+    j.skip_refs ? el("span", { class: "pill" }, "跳过参考文献") : null,
+    isDone && j.filename !== j.download_name
+      ? el("span", { class: "meta-item", title: `源文件：${j.filename}` }, `源：${j.filename}`)
+      : null,
+    j.created ? el("span", { class: "meta-item" }, relTime(j.created)) : null,
+  ];
+
+  let bodyEl = null;
+  if (isRunning) {
+    const progressText = !j.docs_total
+      ? "正在解析 EPUB 结构…"
+      : j.docs_done >= j.docs_total
+        ? "正在写入目录并打包…"
+        : `章节 ${j.docs_done} / ${j.docs_total}` + (j.blocks_total ? ` · 段落 ${j.blocks_done} / ${j.blocks_total}` : "");
+    bodyEl = el("div", { class: "progress-wrap" },
       el("div", { class: "bar" }, el("div", { style: `width:${j.percent}%` })),
-      detail,
-      el("div", { class: "actions" }, ...actions));
-  }));
+      el("div", { class: "stages" },
+        renderStageStepper(j),
+        el("span", { class: "num" }, progressText),
+      ),
+    );
+  } else if (isPaused) {
+    const errText = j.error || (j.status === "cancelled" ? "已手动暂停，随时可从断点继续翻译。" : "翻译中断，可点击继续。");
+    const isLong = errText.length > 95 || errText.includes("\n");
+    const firstLine = errText.split("\n")[0];
+    const summaryText = isLong ? firstLine.slice(0, 90) + "…" : errText;
+    bodyEl = j.status === "failed"
+      ? el("div", { class: "err-box" },
+          el("div", {}, summaryText),
+          isLong ? el("details", {
+            open: openJobErrors.has(j.id),
+            ontoggle: (e) => {
+              if (e.target.open) openJobErrors.add(j.id);
+              else openJobErrors.delete(j.id);
+            },
+          },
+            el("summary", {}, "查看完整报错"),
+            el("pre", {}, errText),
+          ) : null,
+        )
+      : el("div", { class: "card-sub", style: "margin-top:8px" }, errText);
+  }
+
+  // Disclosed details drawer for done/queued/paused jobs
+  const detailsOpen = openJobDetails.has(j.id);
+  const detailsEl = detailsOpen
+    ? el("div", { class: "job-details" },
+        el("div", {}, el("b", {}, "源文件："), j.filename),
+        el("div", {}, el("b", {}, "输出名："), j.download_name),
+        el("div", {}, el("b", {}, "翻译格式："), MODE[j.mode] || j.mode),
+        j.docs_total ? el("div", { class: "num" }, el("b", {}, "文档进度："), `${j.docs_done} / ${j.docs_total} 个文件`) : null,
+      )
+    : null;
+
+  // Footer left scent + right actions
+  let leftHint = "";
+  if (isDone) leftHint = j.docs_total ? `共完成 ${j.docs_total} 个章节文件` : "译文已就绪，可保存到本地";
+  else if (isQueued) leftHint = "等待前序任务完成后自动开始";
+  else if (isPaused) leftHint = j.docs_total ? `已保存断点（${j.docs_done} / ${j.docs_total} 个文件）` : "支持断点续译";
+
+  const actions = [];
+  if (isDone) {
+    actions.push(el("button", { type: "button", class: "primary sm", onclick: () => save(j) }, ico(ICONS.download), "保存到本地"));
+  }
+  if (isPaused) {
+    actions.push(el("button", { type: "button", class: "primary sm", onclick: () => act(j, "resume") }, ico(ICONS.play), "继续翻译"));
+  }
+  if (isRunning || isQueued) {
+    actions.push(el("button", { type: "button", class: "sm", onclick: () => act(j, "cancel") }, "取消"));
+  }
+  if (!isRunning) {
+    const menuItems = [
+      {
+        icon: "info",
+        label: detailsOpen ? "隐藏任务详情" : "查看任务详情",
+        sub: "源文件、输出名与章节数",
+        action: () => {
+          if (openJobDetails.has(j.id)) openJobDetails.delete(j.id);
+          else openJobDetails.add(j.id);
+          renderJobs();
+        },
+      },
+      "---",
+      {
+        icon: "trash",
+        label: "删除任务",
+        sub: "仅删除工作台记录，不影响已保存文件",
+        danger: true,
+        action: () => removeJob(j),
+      },
+    ];
+    actions.push(buildMenu(`job-${j.id}`, menuItems));
+  }
+
+  return el("div", { class: `card ${j.status}${isDone ? " done-compact" : ""}` },
+    el("div", { class: "card-top" },
+      el("div", { class: "card-main" },
+        el("div", { class: "card-title", title: heading }, heading),
+        el("div", { class: "card-sub" }, ...subMeta),
+      ),
+      el("span", { class: `status-pill num ${j.status}` },
+        isRunning ? el("span", { class: "dot pulse" }) : null,
+        isDone ? ico(ICONS.check) : null,
+        statusLabel,
+      ),
+    ),
+    bodyEl,
+    detailsEl,
+    el("div", { class: "card-foot" },
+      el("div", { class: "card-foot-left" }, leftHint),
+      el("div", { class: "actions" }, ...actions),
+    ),
+  );
 }
 
-async function refresh() {
-  try { jobs = await api("/api/jobs"); render(); }
-  catch { /* server stopped; keep last view */ }
+function renderJobs() {
+  updateTabJobScent();
+  const box = $("#jobs");
+  if (!jobs.length) {
+    box.replaceChildren(el("div", { class: "empty" },
+      el("strong", {}, "还没有翻译任务"),
+      el("span", {}, "拖入一本英文 .epub，即可选择「仅中文」或「中英对照」开始翻译。"),
+    ));
+    return;
+  }
+
+  const active = jobs.filter((j) => j.status !== "done");
+  const done = jobs.filter((j) => j.status === "done");
+  // Queue positions in upload order (oldest queued = #1)
+  const queuedOrder = jobs.filter((j) => j.status === "queued").sort((a, b) => a.created - b.created);
+  const qPos = new Map(queuedOrder.map((j, i) => [j.id, i + 1]));
+
+  const nodes = [];
+  if (active.length && done.length) {
+    nodes.push(el("div", { class: "group-head" }, `进行中与待处理 (${active.length})`));
+  }
+  active.forEach((j) => nodes.push(renderJobCard(j, qPos.get(j.id) || 0)));
+
+  if (done.length) {
+    if (active.length) nodes.push(el("div", { class: "group-head" }, `已完成 (${done.length})`));
+    done.forEach((j) => nodes.push(renderJobCard(j, 0)));
+  }
+  box.replaceChildren(...nodes);
+}
+
+async function refresh(force = false) {
+  try {
+    const next = await api("/api/jobs");
+    const sig = JSON.stringify(next);
+    if (force || sig !== lastJobsSig) {
+      jobs = next;
+      lastJobsSig = sig;
+      renderJobs();
+    }
+  } catch { /* server stopped; keep last view */ }
 }
 
 async function act(j, action) {
   try { await api(`/api/jobs/${j.id}/${action}`, { method: "POST" }); }
   catch (err) { toast(err.message); }
-  refresh();
+  refresh(true);
 }
 
-async function remove(j) {
+async function removeJob(j) {
   if (!confirm(`删除「${j.filename}」的任务和译文？保存到本地的文件不受影响。`)) return;
   try { await api(`/api/jobs/${j.id}`, { method: "DELETE" }); } catch (err) { toast(err.message); }
-  refresh();
+  openJobDetails.delete(j.id);
+  openJobErrors.delete(j.id);
+  refresh(true);
 }
 
 async function save(j) {
@@ -407,7 +1587,7 @@ async function save(j) {
       });
     } catch (err) {
       if (err.name === "AbortError") return;
-      handle = null; // picker unavailable here; fall back to a normal download
+      handle = null;
     }
     if (handle) {
       try {
@@ -429,132 +1609,524 @@ function poll() {
   refresh().finally(() => setTimeout(poll, busy ? 1200 : 4000));
 }
 
-// ---------- settings ----------
-async function loadSettings() {
-  settings = await api("/api/settings");
+// ---------- Settings (Context-Aware + Progressive Disclosure) ----------
+const STABS = ["llm", "podcast", "youtube"];
+function showSettingsTab(name) {
+  $$(".stabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.stab === name)));
+  for (const t of STABS) $(`#spanel-${t}`).hidden = t !== name;
+}
+$$(".stabs button").forEach((b) => b.addEventListener("click", () => showSettingsTab(b.dataset.stab)));
+
+function updateSettingsScent() {
+  if (!settings) return;
   $("#keyBanner").hidden = settings.has_key;
   $("#xyzBanner").hidden = !!settings.xyz_path;
   $("#ytBanner").hidden = !!settings.youtube_lib;
+
+  $("#alert-epub").hidden = settings.has_key;
+  $("#alert-podcast").hidden = !!settings.xyz_path;
+  $("#alert-youtube").hidden = !!settings.youtube_lib;
+
+  const ytProxyPill = $("#ytProxyPill");
+  ytProxyPill.hidden = !settings.youtube_proxy;
+
+  // Global top-right status pill
+  const btn = $("#openSettings");
+  const dot = $("#envDot");
+  const lbl = $("#envLabel");
+  if (!settings.has_key) {
+    btn.classList.add("needs-setup");
+    dot.className = "dot warn";
+    lbl.textContent = "待配置 API Key";
+  } else {
+    btn.classList.remove("needs-setup");
+    dot.className = "dot ok";
+    lbl.textContent = settings.model || "已配置";
+  }
+  const tipParts = [
+    `模型：${settings.has_key ? `${settings.model}（温度 ${settings.temperature ?? 1.3}）` : "未配置 Key"}`,
+    `播客 xyz：${settings.xyz_path ? "已就绪" : "未安装"}`,
+    `YouTube：${settings.youtube_lib ? (settings.youtube_proxy ? "已就绪（代理）" : "已就绪") : "缺依赖"}`,
+  ];
+  btn.title = tipParts.join(" · ");
+
+  updateDropScent();
 }
 
-function openSettings() {
+async function loadSettings() {
+  settings = await api("/api/settings");
+  updateSettingsScent();
+}
+
+function setSourceTag(id, row) {
+  const node = $(id);
+  if (!node) return;
+  if (!row || !row.source) { node.hidden = true; return; }
+  node.textContent = SOURCE_LABEL[row.source] || row.source;
+  node.hidden = false;
+}
+
+function updateAdvLlmScent() {
+  const c = $("#sConc").value || 8;
+  const b = $("#sBatch").value || 40;
+  $("#advLlmScent").textContent = `并发 ${c} · 每批 ${b} 段`;
+}
+
+function syncTempUI(raw, fromRange = false) {
+  const num = parseFloat(raw);
+  const valid = Number.isFinite(num) && num >= 0 && num <= 2;
+  if (fromRange && valid) {
+    $("#sTemp").value = num.toFixed(1);
+  } else if (!fromRange && valid) {
+    $("#sTempRange").value = String(num);
+  }
+  $$(".temp-preset").forEach((b) => {
+    const preset = parseFloat(b.dataset.temp);
+    b.classList.toggle("active", valid && Math.abs(num - preset) < 1e-6);
+  });
+}
+
+function openSettings(focusSection) {
   if (!settings) return;
   $("#sKey").value = "";
   $("#keyNow").textContent = settings.has_key ? `（当前 ${settings.rows.api_key.value}）` : "（未设置）";
   $("#sBase").value = settings.base_url || "";
   $("#sModel").value = settings.model || "";
+  const temp = settings.temperature ?? 1.3;
+  $("#sTemp").value = String(temp);
+  $("#sTempRange").value = String(temp);
+  syncTempUI(temp, false);
   $("#sBatch").value = settings.batch_size || 40;
   $("#sConc").value = settings.concurrency || 8;
   $("#cfgPath").textContent = settings.config_path;
   $("#checkMsg").textContent = "";
-  const xs = $("#xyzStatus");
-  xs.className = settings.xyz_path ? "ok" : "missing";
-  xs.textContent = settings.xyz_path ? `已找到：${settings.xyz_path}` : "未找到 xyz";
+  updateAdvLlmScent();
+
+  setSourceTag("#srcKey", settings.has_key ? settings.rows.api_key : null);
+  setSourceTag("#srcModel", settings.rows.model);
+  setSourceTag("#srcBase", settings.rows.base_url);
+  setSourceTag("#srcTemp", settings.rows.temperature);
+
+  // Settings tab status dots
+  $("#sDotLlm").className = `dot ${settings.has_key ? "ok" : "warn"}`;
+  $("#sDotPodcast").className = `dot ${settings.xyz_path ? "ok" : "warn"}`;
+  $("#sDotYoutube").className = `dot ${settings.youtube_lib ? "ok" : "warn"}`;
+
+  // Podcast status & progressive disclosure of install guide
+  const xyzOk = !!settings.xyz_path;
+  $("#xyzCard").className = `status-card ${xyzOk ? "ok" : "missing"}`;
+  $("#xyzDot").className = `dot ${xyzOk ? "ok" : "warn"}`;
+  $("#xyzStatusTitle").textContent = xyzOk ? "已检测到 xyz 命令行" : "未找到 xyz 命令行";
+  $("#xyzStatus").textContent = xyzOk ? `路径：${settings.xyz_path}` : "安装并登录后即可在「播客字幕」中抓取小宇宙官方文稿。";
   $("#xyzRepo").href = settings.xyz_repo;
   $("#xyzRepo").textContent = settings.xyz_repo.replace("https://", "");
-  const ys = $("#ytStatus");
-  ys.className = settings.youtube_lib ? "ok" : "missing";
-  ys.textContent = settings.youtube_lib ? `youtube-transcript-api ${settings.youtube_lib} 已安装` : "未安装 youtube-transcript-api";
-  $("#ytInstall").hidden = $("#ytInstallCmd").hidden = !!settings.youtube_lib;
+  $("#xyzGuide").open = !xyzOk; // Auto-open only when needed!
+
+  // YouTube status & progressive disclosure of install command
+  const ytOk = !!settings.youtube_lib;
+  $("#ytCard").className = `status-card ${ytOk ? "ok" : "missing"}`;
+  $("#ytDot").className = `dot ${ytOk ? "ok" : "warn"}`;
+  $("#ytStatusTitle").textContent = ytOk ? "YouTube 字幕抓取已就绪" : "缺少 youtube-transcript-api";
+  $("#ytStatus").textContent = ytOk ? `已安装 youtube-transcript-api ${settings.youtube_lib}` : "请重新安装依赖后重启本地服务。";
+  const ytBox = $("#ytInstallBox");
+  ytBox.hidden = ytOk;
+  ytBox.open = !ytOk;
   $("#sYtProxy").value = settings.youtube_proxy || "";
+  $("#ytProxyState").textContent = settings.youtube_proxy ? "已启用代理" : "直连";
+
+  // Collapse advanced LLM tuning by default to avoid clutter
+  $("#advLlm").open = false;
+
+  // Context-aware default settings tab
+  const target = focusSection || (currentTab === "podcast" ? "podcast" : currentTab === "youtube" ? "youtube" : "llm");
+  showSettingsTab(target);
   $("#settings").showModal();
 }
 
-// reopen reads fresh status, e.g. right after installing xyz
-async function openSettingsFresh() {
+async function openSettingsFresh(focusSection) {
   try { await loadSettings(); } catch { /* keep last */ }
-  openSettings();
+  openSettings(focusSection);
 }
 
 async function saveSettings() {
   const body = {
-    api_key: $("#sKey").value, base_url: $("#sBase").value,
-    model: $("#sModel").value, batch_size: $("#sBatch").value, concurrency: $("#sConc").value,
+    api_key: $("#sKey").value,
+    base_url: $("#sBase").value,
+    model: $("#sModel").value,
+    temperature: $("#sTemp").value,
+    batch_size: $("#sBatch").value,
+    concurrency: $("#sConc").value,
     youtube_proxy: $("#sYtProxy").value,
   };
   try {
-    settings = await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    $("#keyBanner").hidden = settings.has_key;
+    settings = await api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    updateSettingsScent();
     $("#sKey").value = "";
     $("#keyNow").textContent = settings.has_key ? `（当前 ${settings.rows.api_key.value}）` : "（未设置）";
+    $("#sDotLlm").className = `dot ${settings.has_key ? "ok" : "warn"}`;
+    setSourceTag("#srcTemp", settings.rows.temperature);
+    $("#ytProxyState").textContent = settings.youtube_proxy ? "已启用代理" : "直连";
     return true;
   } catch (err) {
-    $("#checkMsg").style.color = "var(--err)"; $("#checkMsg").textContent = err.message;
+    $("#checkMsg").style.color = "var(--err)";
+    $("#checkMsg").textContent = err.message;
+    showSettingsTab("llm");
     return false;
   }
 }
 
-$("#openSettings").addEventListener("click", openSettingsFresh);
-$("#bannerSettings").addEventListener("click", openSettingsFresh);
-document.querySelectorAll(".open-settings").forEach((b) => b.addEventListener("click", openSettingsFresh));
+$("#sTempRange").addEventListener("input", () => syncTempUI($("#sTempRange").value, true));
+$("#sTemp").addEventListener("input", () => syncTempUI($("#sTemp").value, false));
+$$(".temp-preset").forEach((b) => b.addEventListener("click", () => {
+  $("#sTemp").value = b.dataset.temp;
+  $("#sTempRange").value = b.dataset.temp;
+  syncTempUI(b.dataset.temp, false);
+}));
+$("#sConc").addEventListener("input", updateAdvLlmScent);
+$("#sBatch").addEventListener("input", updateAdvLlmScent);
+$("#sYtProxy").addEventListener("input", () => {
+  $("#ytProxyState").textContent = $("#sYtProxy").value.trim() ? "保存后启用代理" : "直连";
+});
+$("#openSettings").addEventListener("click", () => openSettingsFresh());
+$("#bannerSettings").addEventListener("click", () => openSettingsFresh("llm"));
+$$(".open-settings").forEach((b) => b.addEventListener("click", () => openSettingsFresh(b.dataset.section)));
+$("#settingsCancel").addEventListener("click", () => $("#settings").close());
+$("#settingsCloseX").addEventListener("click", () => $("#settings").close());
 $("#saveBtn").addEventListener("click", async () => {
   if (await saveSettings()) { $("#settings").close(); toast("设置已保存"); }
 });
 $("#checkBtn").addEventListener("click", async () => {
   const msg = $("#checkMsg");
   if (!(await saveSettings())) return;
-  msg.style.color = "var(--muted)"; msg.textContent = "正在测试…";
+  msg.style.color = "var(--muted)"; msg.textContent = "正在测试连接…";
   try {
     const r = await api("/api/settings/check", { method: "POST" });
-    msg.style.color = r.ok ? "var(--ok)" : "var(--err)"; msg.textContent = r.message;
-  } catch (err) { msg.style.color = "var(--err)"; msg.textContent = err.message; }
+    msg.style.color = r.ok ? "var(--ok)" : "var(--err)";
+    msg.textContent = r.message;
+  } catch (err) {
+    msg.style.color = "var(--err)";
+    msg.textContent = err.message;
+  }
 });
+$$(".copy-cmd").forEach((b) => b.addEventListener("click", async () => {
+  const pre = $(`#${b.dataset.copy}`);
+  if (!pre) return;
+  try {
+    await navigator.clipboard.writeText(pre.textContent);
+    toast("命令已复制");
+  } catch (err) {
+    toast(`复制失败：${err.message}`);
+  }
+}));
 
-// ---------- tabs ----------
+// ---------- Workspace Tabs ----------
 const TABS = ["epub", "podcast", "youtube"];
 function showTab(name) {
-  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+  currentTab = name;
+  closeMenus();
+  $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
   for (const t of TABS) $(`#tab-${t}`).hidden = t !== name;
   localStorage.setItem("epub-zh-tab", name);
   const section = $(`#tab-${name}`);
-  if (section.dataset.kind) { sources[section.dataset.kind].refresh(); loadSettings().catch(() => {}); }
+  if (section.dataset.kind) {
+    sources[section.dataset.kind].refresh();
+    loadSettings().catch(() => {});
+  }
 }
-document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
-// ---------- fetched transcripts (podcasts, youtube) ----------
-function dur(sec) {
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  const mm = String(m).padStart(2, "0"), ss = String(s).padStart(2, "0");
-  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+// ---------- Live URL Recognition (Information Scent) ----------
+function recognizeUrl(kind, raw, lang) {
+  const text = raw.trim();
+  if (!text) return null;
+  if (kind === "podcasts") {
+    const m = text.match(/xiaoyuzhoufm\.com\/episode\/([0-9a-f]{24})/i);
+    if (m) return { state: "ok", id: m[1], text: `已识别小宇宙单集 ID ${m[1].slice(0, 8)}…` };
+    if (/^[0-9a-f]{24}$/i.test(text)) return { state: "ok", id: text, text: `已识别单集 ID ${text.slice(0, 8)}…` };
+    if (/xiaoyuzhoufm\.com\/podcast\//i.test(text)) {
+      return { state: "warn", text: "这是播客节目主页链接，请粘贴具体「单集」链接（/episode/…）" };
+    }
+    return { state: "warn", text: "未识别出小宇宙单集链接，应包含 xiaoyuzhoufm.com/episode/<24位ID>" };
+  }
+  if (kind === "youtube") {
+    const m = text.match(/(?:[?&]v=|youtu\.be\/|\/shorts\/|\/embed\/|\/live\/)([A-Za-z0-9_-]{11})/);
+    const bare = /^[A-Za-z0-9_-]{11}$/.test(text) ? text : null;
+    const vid = (m && m[1]) || bare;
+    if (vid) {
+      const langLabel = lang === "zh" ? "中文（无则机翻）" : lang === "en" ? "英文（无则机翻）" : "原始字幕（优先人工）";
+      return { state: "ok", id: vid, text: `已识别视频 ${vid} · 目标：${langLabel}` };
+    }
+    return { state: "warn", text: "未识别出 YouTube 视频链接，支持 watch?v=、youtu.be/ 或 shorts/ 链接" };
+  }
+  return null;
 }
 
-function download(url) {
-  const a = el("a", { href: url, download: "" });
-  document.body.append(a); a.click(); a.remove();
+// ---------- Structured Transcript Reader Renderer ----------
+function parseMarkdownParagraphs(md) {
+  const lines = md.split("\n");
+  const paras = [];
+  for (const line of lines) {
+    const m = line.match(/^\*\*\[([0-9:]+)\]\*\*\s*(.+)$/);
+    if (m) paras.push({ ts: m[1], text: m[2] });
+  }
+  return paras;
 }
 
-// One section = one kind: a link form, a status line, and the list of fetched items.
+function highlightText(text, query) {
+  if (!query) return [text];
+  const lower = text.toLowerCase(), q = query.toLowerCase();
+  const out = [];
+  let i = 0, idx;
+  while ((idx = lower.indexOf(q, i)) !== -1) {
+    if (idx > i) out.push(text.slice(i, idx));
+    out.push(el("mark", {}, text.slice(idx, idx + query.length)));
+    i = idx + query.length;
+  }
+  if (i < text.length) out.push(text.slice(i));
+  return out;
+}
+
+// ---------- Transcript Sources (Podcasts & YouTube) ----------
 function transcriptSource(section) {
-  const kind = section.dataset.kind, base = `/api/${kind}`;
-  const form = section.querySelector("form"), list = section.querySelector("[data-list]");
-  const msg = section.querySelector("[data-msg]"), idle = msg.innerHTML;
-  const btn = form.querySelector("button"), langSel = form.querySelector("select[name=lang]");
-  const open = new Set(), previews = {};
+  const kind = section.dataset.kind;
+  const base = `/api/${kind}`;
+  const form = $("form", section);
+  const urlInput = form.elements.url;
+  const langSel = form.querySelector("select[name=lang]");
+  const submitBtn = $("button[type=submit]", form);
+  const msgEl = $("[data-msg]", section);
+  const list = $("[data-list]", section);
+  const countBadge = $("[data-count]", section);
+  const tabCount = $(`#count-${kind}`);
+  const filterInput = $("[data-filter]", section);
+
+  const open = new Set();
+  const previews = {};
+  const inDocQuery = {};
   let items = [];
+  let listFilter = "";
+  let lastError = "";
+
   if (langSel) {
     langSel.value = localStorage.getItem(`epub-zh-${kind}-lang`) || "auto";
-    langSel.addEventListener("change", () => localStorage.setItem(`epub-zh-${kind}-lang`, langSel.value));
+    langSel.addEventListener("change", () => {
+      localStorage.setItem(`epub-zh-${kind}-lang`, langSel.value);
+      updateInputScent();
+    });
+  }
+
+  function idleText() {
+    if (kind === "youtube" && langSel) return YT_LANG_HINT[langSel.value] || YT_LANG_HINT.auto;
+    return "粘贴分享文案或链接即可自动提取单集 ID，抓取小宇宙官方转录文稿。";
+  }
+
+  function updateInputScent() {
+    if (lastError) {
+      msgEl.className = "scent-msg err";
+      msgEl.textContent = lastError;
+      return;
+    }
+    const rec = recognizeUrl(kind, urlInput.value, langSel?.value);
+    if (!rec) {
+      msgEl.className = "scent-msg";
+      msgEl.textContent = idleText();
+      return;
+    }
+    if (rec.state === "ok") {
+      const exists = items.some((it) => it.key === rec.id || it.key.startsWith(`${rec.id}.`));
+      msgEl.className = "scent-msg ok";
+      msgEl.textContent = rec.text + (exists ? " · 本地已有记录，抓取将更新" : "");
+    } else {
+      msgEl.className = "scent-msg warn";
+      msgEl.textContent = rec.text;
+    }
+  }
+
+  urlInput.addEventListener("input", () => { lastError = ""; updateInputScent(); });
+  filterInput.addEventListener("input", () => { listFilter = filterInput.value.trim().toLowerCase(); render(); });
+
+  function renderReader(it) {
+    const md = previews[it.key];
+    if (!md) {
+      return el("div", { class: "reader" },
+        el("div", { class: "reader-empty" }, "正在加载文稿…"),
+      );
+    }
+    const paras = parseMarkdownParagraphs(md);
+    const totalChars = paras.length
+      ? paras.reduce((acc, p) => acc + p.text.length, 0)
+      : md.length;
+    const q = inDocQuery[it.key] || "";
+    const matched = q
+      ? paras.filter((p) => p.text.toLowerCase().includes(q.toLowerCase()))
+      : paras;
+
+    const searchBox = el("input", {
+      class: "reader-search",
+      type: "search",
+      placeholder: "文内查找关键词…",
+      value: q,
+      oninput: (e) => {
+        inDocQuery[it.key] = e.target.value;
+        const body = e.target.closest(".reader").querySelector(".reader-body");
+        const stats = e.target.closest(".reader").querySelector(".reader-stats");
+        renderReaderContent(body, stats, md, paras, totalChars, e.target.value);
+      },
+    });
+
+    const statsEl = el("span", { class: "reader-stats num" });
+    const bodyEl = el("div", { class: "reader-body" });
+    renderReaderContent(bodyEl, statsEl, md, paras, totalChars, q);
+
+    return el("div", { class: "reader" },
+      el("div", { class: "reader-bar" },
+        statsEl,
+        el("div", { class: "reader-tools" },
+          paras.length > 0 ? searchBox : null,
+          el("button", { type: "button", class: "sm", onclick: () => copy(it) }, ico(ICONS.copy), "复制全文"),
+        ),
+      ),
+      bodyEl,
+    );
+  }
+
+  function renderReaderContent(bodyEl, statsEl, md, paras, totalChars, q) {
+    const query = q.trim();
+    if (!paras.length) {
+      statsEl.textContent = `约 ${totalChars.toLocaleString()} 字`;
+      bodyEl.replaceChildren(el("pre", { class: "reader-raw" }, md));
+      return;
+    }
+    const matched = query
+      ? paras.filter((p) => p.text.toLowerCase().includes(query.toLowerCase()))
+      : paras;
+    statsEl.textContent = query
+      ? `匹配 ${matched.length} / ${paras.length} 段`
+      : `约 ${totalChars.toLocaleString()} 字 · ${paras.length} 段`;
+    if (!matched.length) {
+      bodyEl.replaceChildren(el("div", { class: "reader-empty" }, `未找到包含「${query}」的段落`));
+      return;
+    }
+    bodyEl.replaceChildren(...matched.map((p) =>
+      el("div", { class: "reader-para" },
+        el("span", { class: "ts-badge num" }, p.ts),
+        el("div", { class: "reader-text" }, ...highlightText(p.text, query)),
+      ),
+    ));
   }
 
   function render() {
-    if (!items.length) { list.replaceChildren(el("div", { class: "empty" }, "还没有抓取过字幕")); return; }
-    list.replaceChildren(...items.map((it) => el("div", { class: "job done" },
-      el("div", { class: "top" },
-        el("div", { class: "name", title: it.title }, it.title),
-        el("div", { class: "status done" }, `${it.segment_count} 段`)),
-      el("div", { class: "detail" }, [it.subtitle, it.date, dur(it.duration_seconds)].filter(Boolean).join(" · ")),
-      open.has(it.key) ? el("pre", { class: "preview" }, previews[it.key] || "加载中…") : "",
-      el("div", { class: "actions" },
-        el("button", { onclick: () => window.open(it.url, "_blank", "noopener") }, "打开原链接"),
-        el("button", { onclick: () => toggle(it) }, open.has(it.key) ? "收起" : "预览"),
-        el("button", { onclick: () => copy(it) }, "复制"),
-        el("button", { class: "primary", onclick: () => download(`${base}/${it.key}/download?format=md`) }, "下载 Markdown"),
-        el("button", { onclick: () => download(`${base}/${it.key}/download?format=txt`) }, "下载时间码 TXT"),
-        el("button", { class: "danger", onclick: () => remove(it) }, "删除")))));
+    const total = items.length;
+    countBadge.hidden = !total;
+    countBadge.textContent = String(total);
+    if (tabCount) {
+      tabCount.hidden = !total;
+      tabCount.textContent = String(total);
+    }
+    // Progressive disclosure: only show filter box once there are 3+ items
+    filterInput.hidden = total < 3;
+
+    if (!total) {
+      const hint = kind === "podcasts"
+        ? "粘贴一条小宇宙单集链接，抓取后可在线阅读、复制 Markdown 或导出文件。"
+        : "粘贴任意带字幕的 YouTube 链接，即可按段落整理并导出为 Markdown 或时间码 TXT。";
+      list.replaceChildren(el("div", { class: "empty" },
+        el("strong", {}, "还没有抓取过字幕"),
+        el("span", {}, hint),
+      ));
+      return;
+    }
+
+    const visible = listFilter
+      ? items.filter((it) => `${it.title} ${it.subtitle || ""}`.toLowerCase().includes(listFilter))
+      : items;
+
+    if (!visible.length) {
+      list.replaceChildren(el("div", { class: "empty" },
+        el("strong", {}, "没有匹配的字幕"),
+        el("span", {}, "试试更换关键词，或清空筛选框查看全部。"),
+      ));
+      return;
+    }
+
+    list.replaceChildren(...visible.map((it) => {
+      const isOpen = open.has(it.key);
+      const metaPills = [];
+      if (it.subtitle) {
+        const isMachine = it.subtitle.includes("机翻") || it.subtitle.includes("自动生成");
+        metaPills.push(el("span", { class: `pill${isMachine ? " warn" : ""}` }, it.subtitle));
+      }
+      if (it.duration_seconds) metaPills.push(el("span", { class: "meta-item num" }, dur(it.duration_seconds)));
+      if (it.segment_count) metaPills.push(el("span", { class: "meta-item num" }, `${it.segment_count} 条字幕`));
+      if (it.date) metaPills.push(el("span", { class: "meta-item num" }, it.date));
+      else if (it.fetched) metaPills.push(el("span", { class: "meta-item" }, `${relTime(it.fetched)}抓取`));
+
+      const moreMenu = buildMenu(`${kind}-${it.key}`, [
+        {
+          icon: "fileTxt",
+          label: "下载时间码 TXT",
+          sub: "纯文本，每段前带 [mm:ss]",
+          action: () => download(`${base}/${it.key}/download?format=txt`),
+        },
+        {
+          icon: "ext",
+          label: "打开原链接",
+          sub: kind === "podcasts" ? "在新标签打开小宇宙单集" : "在新标签打开 YouTube 视频",
+          action: () => window.open(it.url, "_blank", "noopener"),
+        },
+        "---",
+        {
+          icon: "trash",
+          label: "删除字幕",
+          sub: "仅移除本地缓存，不影响已下载文件",
+          danger: true,
+          action: () => remove(it),
+        },
+      ]);
+
+      return el("div", { class: "card" },
+        el("div", { class: "card-top" },
+          el("div", { class: "card-main" },
+            el("div", { class: "card-title", title: it.title }, it.title),
+            el("div", { class: "card-sub" }, ...metaPills),
+          ),
+        ),
+        isOpen ? renderReader(it) : null,
+        el("div", { class: "card-foot" },
+          el("div", { class: "card-foot-left" },
+            isOpen ? "已展开文稿 · 支持文内搜索" : "点击预览即可阅读全文，或直接复制/导出",
+          ),
+          el("div", { class: "actions" },
+            el("button", { type: "button", class: "sm", onclick: () => toggle(it) },
+              ico(isOpen ? ICONS.eyeOff : ICONS.eye),
+              isOpen ? "收起文稿" : "预览文稿",
+            ),
+            el("button", { type: "button", class: "sm", onclick: () => copy(it) },
+              ico(ICONS.copy),
+              "复制 MD",
+            ),
+            el("button", {
+              type: "button",
+              class: "primary sm",
+              onclick: () => download(`${base}/${it.key}/download?format=md`),
+            }, ico(ICONS.download), "下载 MD"),
+            moreMenu,
+          ),
+        ),
+      );
+    }));
   }
 
   async function refresh() {
-    try { items = await api(base); render(); } catch { /* server stopped */ }
+    try {
+      items = await api(base);
+      render();
+      updateInputScent();
+    } catch { /* server stopped */ }
   }
 
   async function markdownOf(it) {
@@ -570,44 +2142,62 @@ function transcriptSource(section) {
   }
 
   async function copy(it) {
-    try { await navigator.clipboard.writeText(await markdownOf(it)); toast("已复制 Markdown"); }
-    catch (err) { toast(`复制失败：${err.message}`); }
+    try {
+      await navigator.clipboard.writeText(await markdownOf(it));
+      toast("已复制 Markdown 文稿");
+    } catch (err) {
+      toast(`复制失败：${err.message}`);
+    }
   }
 
   async function remove(it) {
     if (!confirm(`删除「${it.title}」的字幕？已下载的文件不受影响。`)) return;
     try { await api(`${base}/${it.key}`, { method: "DELETE" }); } catch (err) { toast(err.message); }
-    open.delete(it.key); delete previews[it.key];
+    open.delete(it.key);
+    delete previews[it.key];
+    delete inDocQuery[it.key];
     refresh();
   }
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const input = form.elements.url, url = input.value.trim();
-    if (!url) return input.focus();
-    btn.disabled = true; btn.textContent = "抓取中…";
-    msg.classList.remove("err"); msg.innerHTML = idle;
+    const url = urlInput.value.trim();
+    if (!url) return urlInput.focus();
+    submitBtn.disabled = true;
+    submitBtn.textContent = "抓取中…";
+    lastError = "";
+    updateInputScent();
     try {
       const body = { url, ...(langSel ? { lang: langSel.value } : {}) };
-      const it = await api(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      input.value = "";
+      const it = await api(base, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      urlInput.value = "";
       delete previews[it.key];
-      toast(`已抓取：${it.title}（${it.segment_count} 段）`);
+      toast(`已抓取：${it.title}（${it.segment_count} 条字幕）`);
       await refresh();
     } catch (err) {
-      msg.classList.add("err"); msg.textContent = err.message;
+      lastError = err.message;
+      updateInputScent();
     } finally {
-      btn.disabled = false; btn.textContent = "抓取字幕";
+      submitBtn.disabled = false;
+      submitBtn.textContent = "抓取字幕";
     }
   });
 
+  updateInputScent();
   return { refresh };
 }
 
 const sources = {};
-document.querySelectorAll("section[data-kind]").forEach((sec) => (sources[sec.dataset.kind] = transcriptSource(sec)));
+$$("section[data-kind]").forEach((sec) => (sources[sec.dataset.kind] = transcriptSource(sec)));
 
+updateDropScent();
 loadSettings().catch(() => {});
+// Preload transcript counts so tab badges have immediate information scent
+Object.values(sources).forEach((s) => s.refresh());
 showTab(TABS.includes(localStorage.getItem("epub-zh-tab")) ? localStorage.getItem("epub-zh-tab") : "epub");
 poll();
 </script>

@@ -15,7 +15,7 @@ DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_BATCH_SIZE = 40  # max blocks per API call
 DEFAULT_BATCH_CHARS = 3000  # target source characters per API call
 DEFAULT_CONCURRENCY = 8  # API calls in flight at once
-DEFAULT_TEMPERATURE = 1.0  # sampling temperature (DeepSeek recommends ~1.0-1.3 for translation)
+DEFAULT_TEMPERATURE = 1.3  # sampling temperature (DeepSeek recommends 1.3 for translation)
 
 CONFIG_FILENAME = "config.toml"
 LOCAL_CONFIG_NAME = ".epub-zh.toml"
@@ -277,7 +277,7 @@ api_key = "sk-..."
 # batch_size = 40      # max paragraphs per API call
 # batch_chars = 3000   # target English characters per API call
 # concurrency = 8      # API calls in flight; lower it if the gateway rate-limits (429)
-# temperature = 1.0    # sampling temperature, 0.0..2.0 (DeepSeek recommends ~1.0-1.3)
+# temperature = 1.3    # sampling temperature, 0.0..2.0 (DeepSeek recommends 1.3 for translation)
 # youtube_proxy = "http://127.0.0.1:7890"  # web page YouTube captions only
 """
 

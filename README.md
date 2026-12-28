@@ -48,7 +48,7 @@ ezh serve                # opens http://127.0.0.1:8765/ (ezh = short alias of ep
 2. Choose **仅中文** or **中英对照**; optionally tick **跳过参考文献和索引**.
 3. Watch progress; click **保存到本地** when a book is done. The file is named after the Chinese title, e.g. `梦境机器.epub`.
 
-- **设置** (top right) edits API key, base URL, model, and concurrency — the same `config.toml` the CLI uses. The key is never shown back in full.
+- **设置** (top right) edits API key, base URL, model, temperature, and concurrency — the same `config.toml` the CLI uses. The key is never shown back in full.
 - The page is a window onto the server: closing the tab does not stop a job. Stop the server with Ctrl+C in its terminal.
 - Jobs live in `~/.local/share/epub-zh/jobs/` (`--jobs-dir` to change). A job interrupted by a server restart shows **继续** and resumes where it stopped.
 - Books translate one at a time, in the order you add them. Options: `--port`, `--no-open`.
@@ -121,6 +121,7 @@ model = "deepseek-flash"                   # default
 concurrency = 8                            # API calls in flight, 1–32
 batch_size = 40                            # max paragraphs per API call, 1–40
 batch_chars = 3000                         # target characters per API call
+temperature = 1.3                          # sampling temperature, 0.0–2.0 (DeepSeek recommends 1.3 for translation)
 ```
 
 | Command | Does |

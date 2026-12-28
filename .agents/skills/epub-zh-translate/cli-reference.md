@@ -77,7 +77,7 @@ model = "deepseek-flash"                   # optional
 batch_size = 40                          # optional, max blocks per API call, 1..40
 batch_chars = 3000                       # optional, target source chars per API call, 200..20000
 concurrency = 8                          # optional, API calls in flight, 1..32 (lower on 429s)
-temperature = 1.0                        # optional, sampling temperature, 0.0..2.0 (DeepSeek recommends ~1.0-1.3)
+temperature = 1.3                        # optional, sampling temperature, 0.0..2.0 (DeepSeek recommends 1.3 for translation)
 youtube_proxy = "http://127.0.0.1:7890"  # optional, web page YouTube captions only (env EPUB_ZH_YOUTUBE_PROXY)
 ```
 
@@ -85,7 +85,7 @@ youtube_proxy = "http://127.0.0.1:7890"  # optional, web page YouTube captions o
 
 OpenAI-compatible providers: that vendor’s `base_url`, `api_key`, and `model`. Built-in defaults point at **DeepSeek official** (`base_url=https://api.deepseek.com/v1`, `model=deepseek-flash`).
 
-**Precedence (high → low):** CLI flags → `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` → `.epub-zh.toml` → user `config.toml` → defaults (`deepseek-flash`, DeepSeek official base, `batch_size` 40, `batch_chars` 3000, `concurrency` 8, `temperature` 1.0).
+**Precedence (high → low):** CLI flags → `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` → `.epub-zh.toml` → user `config.toml` → defaults (`deepseek-flash`, DeepSeek official base, `batch_size` 40, `batch_chars` 3000, `concurrency` 8, `temperature` 1.3).
 
 | Subcommand | Role |
 |------------|------|
@@ -111,7 +111,7 @@ OpenAI-compatible providers: that vendor’s `base_url`, `api_key`, and `model`.
 | `--api-key` | Override key (else env / config) |
 | `--batch-size` | Max blocks per API call (1–40; else config / 40); batches are packed to ~`batch_chars` source characters |
 | `-j` / `--concurrency` | API calls in flight (1–32; else config / 8) |
-| `--temperature` | Sampling temperature (0.0–2.0; else config / 1.0) |
+| `--temperature` | Sampling temperature (0.0–2.0; else config / 1.3) |
 | `--skip-refs` | Leave bibliography and index docs in English (stored in state, kept on resume) |
 | `--dry-run` | Parse + count blocks, mark bibliography/index docs, estimate API calls; no API, no state, no output |
 

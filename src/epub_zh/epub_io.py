@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+from epub_zh.config import DEFAULT_TEMPERATURE
+
 # EPUB container namespaces
 CONTAINER_NS = {"c": "urn:oasis:names:tc:opendocument:xmlns:container"}
 OPF_NS = {
@@ -63,7 +65,7 @@ class JobState:
     batch_size: int = 8  # max blocks per API call
     total_docs: int | None = None  # None in state files from before this field
     batch_chars: int = 3000  # target source characters per API call
-    temperature: float = 1.0  # sampling temperature for LLM calls
+    temperature: float = DEFAULT_TEMPERATURE  # sampling temperature for LLM calls
     skip_refs: bool = False  # leave bibliography / index docs untranslated
     title_zh: str | None = None  # model's translation of dc:title
     output_title: str | None = None  # title written into the translated EPUB

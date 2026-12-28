@@ -80,7 +80,7 @@ def test_temperature_default_file_and_cli(
 
     # default
     s = resolve_settings(cwd=local, environ={})
-    assert s.temperature == 1.0
+    assert s.temperature == 1.3
     assert s.sources["temperature"] == "default"
 
     # TOML int or float both work
@@ -88,9 +88,9 @@ def test_temperature_default_file_and_cli(
     s = resolve_settings(cwd=local, environ={})
     assert s.temperature == 1.0 and isinstance(s.temperature, float)
 
-    (local / ".epub-zh.toml").write_text("temperature = 1.3\n", encoding="utf-8")
+    (local / ".epub-zh.toml").write_text("temperature = 0.8\n", encoding="utf-8")
     s = resolve_settings(cwd=local, environ={})
-    assert s.temperature == 1.3
+    assert s.temperature == 0.8
     assert s.sources["temperature"].endswith(".epub-zh.toml")
 
     # CLI overrides file

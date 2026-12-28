@@ -234,6 +234,25 @@ def test_settings_write_never_echo_key(app, tmp_path: Path) -> None:
     assert "base_url" not in text  # blank fields are left alone
 
 
+def test_settings_get_and_save_temperature(app, tmp_path: Path) -> None:
+    base, _ = app
+    status, _, body = _req(base, "/api/settings")
+    assert status == 200
+    data = json.loads(body)
+    assert data["temperature"] == 1.3
+
+    for raw, expected in [("0.7", "temperature = 0.7"), ("0", "temperature = 0.0")]:
+        payload = json.dumps({"temperature": raw}).encode()
+        status, _, _ = _req(base, "/api/settings", "POST", payload, {"Content-Type": "application/json"})
+        assert status == 200
+        assert expected in (tmp_path / "config.toml").read_text()
+
+    for bad in ["2.5", "-0.1", "abc"]:
+        payload = json.dumps({"temperature": bad}).encode()
+        status, _, _ = _req(base, "/api/settings", "POST", payload, {"Content-Type": "application/json"})
+        assert status == 400
+
+
 def test_restart_restores_jobs(tmp_path: Path) -> None:
     jobs_dir = tmp_path / "jobs"
     first = server.JobManager(jobs_dir)
