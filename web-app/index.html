@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EPUB 中译 · 字幕工作台</title>
+  <meta name="description" content="英文 EPUB 电子书中文翻译、小宇宙播客字幕与 YouTube 字幕整理工具。所有密钥、书籍与字幕均留在浏览器本地。">
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <h1>
+        EPUB 中译
+        <span class="badge-local" title="API Key、电子书、断点进度、小宇宙登录态和字幕历史均只保存在你的浏览器本地，服务端零存储">本地隐私优先</span>
+      </h1>
+      <div class="tagline">英文电子书纯浏览器直连翻译 · 小宇宙 / YouTube 字幕工作台</div>
+    </div>
+    <button id="openSettings" type="button" title="配置翻译模型、小宇宙登录与本地数据">
+      <span class="dot" id="envDot"></span>
+      <span class="env-label" id="envLabel">检查配置…</span>
+      <span class="env-sep">|</span>
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <span>设置</span>
+    </button>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="工作区切换">
+    <button role="tab" data-tab="epub" aria-selected="true">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+      <span>EPUB 翻译</span>
+      <span class="dot pulse" id="epubPulse" hidden title="有任务正在翻译"></span>
+      <span class="tab-count num" id="count-epub" hidden>0</span>
+      <span class="tab-alert" id="alert-epub" hidden title="需要配置 API Key"></span>
+    </button>
+    <button role="tab" data-tab="podcast" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+      <span>播客字幕</span>
+      <span class="tab-count num" id="count-podcasts" hidden>0</span>
+      <span class="tab-alert" id="alert-podcast" hidden title="尚未登录小宇宙"></span>
+    </button>
+    <button role="tab" data-tab="youtube" aria-selected="false">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+      <span>YouTube 字幕</span>
+      <span class="tab-count num" id="count-youtube" hidden>0</span>
+    </button>
+  </nav>
+
+  <!-- ==================== EPUB TAB ==================== -->
+  <section id="tab-epub">
+    <div id="keyBanner" class="banner" hidden>
+      <div class="banner-copy">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <div>
+          <strong>尚未配置翻译 API Key</strong>
+          <span>密钥仅保存在当前浏览器本地，翻译请求由浏览器直连模型接口，不经过任何第三方服务器。</span>
+        </div>
+      </div>
+      <button class="primary sm" id="bannerSettings" type="button">配置 API Key</button>
+    </div>
+
+    <div id="drop" tabindex="0" role="button" aria-label="选择或拖入 EPUB 文件">
+      <div class="drop-ico" aria-hidden="true">
+        <svg class="ico" style="width:20px;height:20px" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      </div>
+      <div class="big" id="dropTitle">把 EPUB 文件拖到这里</div>
+      <div class="hint" id="dropHint">或点击选择文件 · 全程浏览器本地处理，按章自动保存断点</div>
+      <div class="drop-scent" id="dropScent">
+        <span class="pill" id="scentMode">上次格式：仅中文</span>
+        <span class="pill" id="scentModel">引擎：读取中…</span>
+        <span class="pill ok">纯浏览器直连 · 书不上传</span>
+      </div>
+      <input type="file" id="file" accept=".epub,application/epub+zip" multiple hidden>
+    </div>
+
+    <div class="list-bar">
+      <h2>翻译任务 <span class="tab-count num" id="jobsTotalBadge" hidden>0</span></h2>
+      <span class="pill" id="jobsSummaryPill" hidden></span>
+    </div>
+    <div id="jobs">
+      <div class="empty">
+        <strong>还没有翻译任务</strong>
+        <span>拖入一本英文 .epub，即可选择「仅中文」或「中英对照」开始翻译。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== PODCAST TAB ==================== -->
+  <section id="tab-podcast" data-kind="podcasts" hidden>
+    <div id="xyzBanner" class="banner" hidden>
+      <div class="banner-copy">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        <div>
+          <strong>尚未登录小宇宙账号</strong>
+          <span>使用你自己的手机号短信登录后即可拉取小宇宙官方文稿，登录凭证仅保存在本机浏览器。</span>
+        </div>
+      </div>
+      <button class="primary sm open-settings" data-section="podcast" type="button">短信登录小宇宙</button>
+    </div>
+
+    <div class="fetch-card">
+      <div class="fetch-head">
+        <span class="fetch-title">抓取小宇宙单集字幕</span>
+        <div class="fetch-meta">
+          <span class="pill ok">免费 · 不耗翻译 API</span>
+          <span class="pill" id="xyzUserPill" hidden></span>
+          <span class="pill">支持导出 MD / 时间码 TXT</span>
+        </div>
+      </div>
+      <form class="fetch">
+        <input name="url" type="text" placeholder="粘贴小宇宙单集链接或 24 位 ID，如 xiaoyuzhoufm.com/episode/…" autocomplete="off">
+        <button class="primary" type="submit">抓取字幕</button>
+      </form>
+      <div class="scent-bar">
+        <div class="scent-msg" data-msg>粘贴分享文案或链接即可自动提取单集 ID，抓取小宇宙官方转录文稿。</div>
+      </div>
+      <details class="inline-help">
+        <summary>
+          <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          隐私与导出说明
+        </summary>
+        <div class="help-body">
+          <ul>
+            <li>通过无状态边缘接口透传请求以解决浏览器跨域限制，<strong>服务端不保存账号凭证也不缓存字幕</strong>。</li>
+            <li>登录令牌存在本机 <code>localStorage</code>，已抓取文稿存在本机 <code>IndexedDB</code>，随时可一键清除。</li>
+            <li>导出提供 <strong>Markdown</strong>（含播客信息与加粗时间码）与 <strong>时间码 TXT</strong> 两种格式。</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+
+    <div class="list-bar">
+      <h2>已抓取字幕 <span class="tab-count num" data-count hidden>0</span></h2>
+      <input class="filter-input" data-filter type="search" placeholder="筛选标题或播客名…" hidden>
+    </div>
+    <div data-list>
+      <div class="empty">
+        <strong>还没有抓取过播客字幕</strong>
+        <span>粘贴一条小宇宙单集链接，抓取后可在线阅读、复制 Markdown 或导出文件。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== YOUTUBE TAB ==================== -->
+  <section id="tab-youtube" data-kind="youtube" hidden>
+    <div class="fetch-card">
+      <div class="fetch-head">
+        <span class="fetch-title">抓取 YouTube 视频字幕</span>
+        <div class="fetch-meta">
+          <span class="pill ok">免费 · 不耗翻译 API</span>
+          <span class="pill">仅存浏览器本地</span>
+        </div>
+      </div>
+      <form class="fetch">
+        <input name="url" type="text" placeholder="粘贴 YouTube 链接（watch / youtu.be / shorts）或 11 位 ID…" autocomplete="off">
+        <select name="lang" aria-label="目标字幕语言" title="目标字幕语言">
+          <option value="auto">原始字幕</option>
+          <option value="en">英文</option>
+          <option value="zh">中文</option>
+        </select>
+        <button class="primary" type="submit">抓取字幕</button>
+      </form>
+      <div class="scent-bar">
+        <div class="scent-msg" data-msg>优先抓取人工字幕，无则回退至自动生成字幕。</div>
+      </div>
+      <details class="inline-help">
+        <summary>
+          <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          字幕轨道选择与隐私说明
+        </summary>
+        <div class="help-body">
+          <ul>
+            <li><strong>原始字幕</strong>：优先视频自带的人工字幕，其次自动生成字幕，成功率最高。</li>
+            <li><strong>英文 / 中文</strong>：优先该语言人工字幕，其次自动字幕；若缺失则尝试 YouTube 机翻。</li>
+            <li>通过 Cloudflare 边缘节点无状态转发获取字幕，返回后直接存入你的浏览器本地存储，服务端不留存。</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+
+    <div class="list-bar">
+      <h2>已抓取字幕 <span class="tab-count num" data-count hidden>0</span></h2>
+      <input class="filter-input" data-filter type="search" placeholder="筛选标题或频道名…" hidden>
+    </div>
+    <div data-list>
+      <div class="empty">
+        <strong>还没有抓取过 YouTube 字幕</strong>
+        <span>粘贴任意带字幕的 YouTube 链接，即可按段落整理并导出为 Markdown 或时间码 TXT。</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ==================== MODE PICKER DIALOG ==================== -->
+<dialog id="modePick" aria-labelledby="modePickTitle">
+  <div class="dlg-head">
+    <h3 id="modePickTitle">选择翻译输出格式</h3>
+    <button type="button" class="subtle icon-only" id="pickCloseX" aria-label="关闭">
+      <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  </div>
+  <div class="dlg-body">
+    <div class="pick-files" id="pickFiles"></div>
+    <div class="choices">
+      <button type="button" class="choice" data-mode="zh">
+        <div class="choice-head">
+          <b>仅中文</b>
+          <span class="pill accent" data-last-badge hidden>上次使用</span>
+        </div>
+        <div class="mini-page" aria-hidden="true">
+          <div class="mini-line zh w90"></div>
+          <div class="mini-line zh w75"></div>
+          <div class="mini-line zh w90"></div>
+          <div class="mini-line zh w60"></div>
+        </div>
+        <span class="choice-desc">正文直接替换为流畅简体中文，适合沉浸式通读。</span>
+        <div class="choice-out" id="outPreviewZh"></div>
+      </button>
+      <button type="button" class="choice" data-mode="bilingual">
+        <div class="choice-head">
+          <b>中英对照</b>
+          <span class="pill accent" data-last-badge hidden>上次使用</span>
+        </div>
+        <div class="mini-page" aria-hidden="true">
+          <div class="mini-line en w90"></div>
+          <div class="mini-line zh w75"></div>
+          <div class="mini-line en w90"></div>
+          <div class="mini-line zh w60"></div>
+        </div>
+        <span class="choice-desc">每段英文原句后紧跟中文译文，方便核对术语与精读。</span>
+        <div class="choice-out" id="outPreviewBi"></div>
+      </button>
+    </div>
+
+    <div class="pick-opt-box">
+      <label class="pick-opt">
+        <input type="checkbox" id="pickSkipRefs">
+        <span>跳过参考文献和索引</span>
+        <small>（保留英文原文，省时省额度）</small>
+      </label>
+      <details class="inline-help">
+        <summary>
+          <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          会自动跳过哪些章节？
+        </summary>
+        <div class="help-body">
+          自动识别书末的 Bibliography / References / Works Cited / Index 等章节并保留原文，正文与脚注仍正常翻译。
+        </div>
+      </details>
+    </div>
+  </div>
+  <div class="dlg-foot">
+    <button type="button" id="pickCancel">取消</button>
+  </div>
+</dialog>
+
+<!-- ==================== SETTINGS DIALOG ==================== -->
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <form method="dialog" id="settingsForm">
+    <div class="dlg-head">
+      <h3 id="settingsTitle">设置</h3>
+      <button type="button" class="subtle icon-only" id="settingsCloseX" aria-label="关闭">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="stabs" role="tablist" aria-label="设置分类">
+      <button type="button" role="tab" data-stab="llm" aria-selected="true">
+        <span class="dot" id="sDotLlm"></span>EPUB 翻译
+      </button>
+      <button type="button" role="tab" data-stab="podcast" aria-selected="false">
+        <span class="dot" id="sDotPodcast"></span>小宇宙登录
+      </button>
+      <button type="button" role="tab" data-stab="storage" aria-selected="false">
+        本地数据
+      </button>
+    </div>
+
+    <div class="dlg-body">
+      <!-- Panel 1: LLM API -->
+      <div id="spanel-llm">
+        <div class="field">
+          <div class="field-head">
+            <label for="sKey">API Key <span id="keyNow" style="font-weight:400;color:var(--muted)"></span></label>
+            <button type="button" class="subtle sm" id="clearKeyBtn" hidden>清除密钥</button>
+          </div>
+          <input id="sKey" type="password" autocomplete="off" placeholder="留空则保持当前密钥不变">
+          <div class="field-hint">仅保存在本机浏览器 <code>localStorage</code>，由浏览器直连下方 Base URL。</div>
+        </div>
+        <div class="field">
+          <div class="field-head">
+            <label for="sModel">模型</label>
+          </div>
+          <input id="sModel" type="text" placeholder="deepseek-flash">
+        </div>
+        <div class="field">
+          <div class="field-head">
+            <label for="sBase">Base URL（OpenAI 兼容接口）</label>
+          </div>
+          <input id="sBase" type="url" placeholder="https://api.deepseek.com/v1">
+          <div class="field-hint">纯浏览器直连，需接口支持 CORS（DeepSeek、OpenRouter、硅基流动、OpenAI 官方均支持）。</div>
+        </div>
+        <div class="field">
+          <div class="field-head">
+            <label for="sTemp">翻译温度（0.0–2.0）</label>
+          </div>
+          <div class="temp-control">
+            <input id="sTempRange" type="range" min="0" max="2" step="0.1" aria-label="翻译温度滑块">
+            <input id="sTemp" class="num" type="number" min="0" max="2" step="0.1" placeholder="1.3">
+          </div>
+          <div class="temp-presets" role="group" aria-label="常用温度预设">
+            <button type="button" class="temp-preset num" data-temp="0.3">0.3 严谨直译</button>
+            <button type="button" class="temp-preset num" data-temp="1.0">1.0 均衡</button>
+            <button type="button" class="temp-preset num" data-temp="1.3">1.3 DeepSeek 推荐</button>
+            <button type="button" class="temp-preset num" data-temp="1.5">1.5 灵动润色</button>
+          </div>
+          <div class="field-hint">数值越低越忠实稳定，越高表达越自然灵活；DeepSeek 官方翻译建议 1.3。</div>
+        </div>
+
+        <div class="check-row">
+          <button type="button" class="sm" id="checkBtn">测试直连</button>
+          <div id="checkMsg"></div>
+        </div>
+
+        <details class="panel-disc" id="advLlm">
+          <summary>
+            <span class="sum-left">
+              <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              高级并发与分批参数
+            </span>
+            <span class="pill num" id="advLlmScent">并发 8 · 每批 40 段</span>
+          </summary>
+          <div class="disc-body">
+            <div class="grid-2">
+              <div class="field">
+                <div class="field-head">
+                  <label for="sConc">同时请求数（1–32）</label>
+                </div>
+                <input id="sConc" type="number" min="1" max="32">
+                <div class="field-hint">遇到限流报错可适当调小</div>
+              </div>
+              <div class="field">
+                <div class="field-head">
+                  <label for="sBatch">每批段落数（1–40）</label>
+                </div>
+                <input id="sBatch" type="number" min="1" max="40">
+                <div class="field-hint">每次请求合并的段落上限</div>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Panel 2: Xiaoyuzhou SMS Login -->
+      <div id="spanel-podcast" hidden>
+        <div class="status-card" id="xyzCard">
+          <span class="dot" id="xyzDot" style="margin-top:5px"></span>
+          <div style="flex:1;min-width:0">
+            <strong id="xyzStatusTitle">未登录小宇宙</strong>
+            <span id="xyzStatus">登录后即可抓取小宇宙单集官方文稿。登录凭证仅存在你的浏览器本地，服务端不保存。</span>
+          </div>
+          <button type="button" class="sm danger" id="xyzLogoutBtn" hidden>退出登录</button>
+        </div>
+
+        <div id="xyzLoginBox">
+          <div class="field">
+            <div class="field-head">
+              <label for="xyzPhone">手机号</label>
+            </div>
+            <div class="inline-row">
+              <input id="xyzArea" type="text" value="+86" style="width:74px;flex:none;text-align:center" aria-label="国际区号">
+              <input id="xyzPhone" type="tel" autocomplete="tel" placeholder="输入小宇宙绑定的手机号">
+              <button type="button" class="sm" id="xyzSendCodeBtn">发送验证码</button>
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-head">
+              <label for="xyzCode">短信验证码</label>
+            </div>
+            <div class="inline-row">
+              <input id="xyzCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="输入收到的短信验证码">
+              <button type="button" class="primary sm" id="xyzLoginBtn">登录小宇宙</button>
+            </div>
+          </div>
+          <div id="xyzLoginMsg" class="field-hint"></div>
+        </div>
+      </div>
+
+      <!-- Panel 3: Local Data & Privacy -->
+      <div id="spanel-storage" hidden>
+        <div class="status-card ok">
+          <span class="dot ok" style="margin-top:5px"></span>
+          <div>
+            <strong>所有重要数据均保存在本机浏览器</strong>
+            <span>你的 API Key、电子书原件与译文、翻译断点、小宇宙登录令牌及字幕记录只存在当前浏览器中，不会上传到任何服务端数据库。</span>
+          </div>
+        </div>
+
+        <div class="storage-grid" id="storageStats">
+          <div class="stat-box"><b class="num" id="statJobs">0</b><span>EPUB 任务</span></div>
+          <div class="stat-box"><b class="num" id="statPodcasts">0</b><span>播客字幕</span></div>
+          <div class="stat-box"><b class="num" id="statYoutube">0</b><span>YouTube 字幕</span></div>
+          <div class="stat-box"><b class="num" id="statUsage">—</b><span>浏览器占用</span></div>
+        </div>
+
+        <div class="storage-actions">
+          <button type="button" class="sm" id="clearContentBtn">清空本地任务与字幕缓存（保留设置）</button>
+          <button type="button" class="sm danger" id="clearAllBtn">彻底清除全部本地数据（含密钥与登录态）</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="dlg-foot">
+      <button type="button" id="settingsCancel">关闭</button>
+      <button type="button" class="primary" id="saveBtn">保存翻译设置</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
