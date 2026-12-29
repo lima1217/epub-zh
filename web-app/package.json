@@ -5,9 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && tsc -p tsconfig.functions.json --noEmit && vite build",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "pages:dev": "npm run build && npx wrangler pages dev dist",
     "pages:deploy": "npm run build && npx wrangler pages deploy dist",
     "test": "vitest run --pool=forks --maxWorkers=1"
   },
@@ -15,7 +14,6 @@
     "jszip": "^3.10.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250401.0",
     "happy-dom": "^17.4.4",
     "typescript": "^5.8.2",
     "vite": "^6.2.5",
