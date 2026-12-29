@@ -36,6 +36,7 @@ import {
   youtubeTrackLabel,
 } from "./lib/transcripts";
 import { checkGateway } from "./lib/translator";
+import { parseXyzTokenInput } from "./lib/xyzToken";
 
 const $ = <T extends Element = HTMLElement>(s: string, root: ParentNode = document) =>
   root.querySelector<T>(s)!;
@@ -84,7 +85,6 @@ let openMenuId: string | null = null;
 const openJobDetails = new Set<string>();
 const openJobErrors = new Set<string>();
 let toastTimer: number | undefined;
-let smsCountdownTimer: number | undefined;
 
 function toast(msg: string): void {
   const t = $("#toast");
@@ -297,7 +297,9 @@ function updateSettingsScent(): void {
   const userPill = $("#xyzUserPill");
   if (hasXyz) {
     userPill.hidden = false;
-    userPill.textContent = `已登录：${xyzSession?.nickname || "小宇宙用户"}`;
+    userPill.textContent = xyzSession?.nickname
+      ? `已导入：${xyzSession.nickname}`
+      : `已导入 Token（${redactKey(xyzSession!.accessToken)}）`;
   } else {
     userPill.hidden = true;
   }
@@ -788,13 +790,17 @@ function renderXyzSettingsPanel(): void {
   $("#xyzCard").className = `status-card ${loggedIn ? "ok" : "missing"}`;
   $("#xyzDot").className = `dot ${loggedIn ? "ok" : "warn"}`;
   $("#xyzStatusTitle").textContent = loggedIn
-    ? `已登录小宇宙：${xyzSession?.nickname || "已认证"}`
-    : "尚未登录小宇宙";
+    ? xyzSession?.nickname
+      ? `已导入小宇宙凭证：${xyzSession.nickname}`
+      : `已导入小宇宙 Token（${redactKey(xyzSession!.accessToken)}）`
+    : "尚未导入小宇宙 Token";
   $("#xyzStatus").textContent = loggedIn
-    ? "登录令牌仅保存在本机浏览器 localStorage，抓取字幕时通过无状态边缘接口透传。"
-    : "输入你自己的手机号和短信验证码即可登录，服务端不保存账号密码或令牌。";
+    ? `Token ${redactKey(xyzSession!.accessToken)}${
+        xyzSession?.refreshToken ? " · 含自动刷新令牌" : " · 仅含访问令牌"
+      }（仅存在本机浏览器 localStorage）`
+    : "粘贴你的 token.json 或 x-jike-access-token 后即可抓取小宇宙字幕，也可直接点下方按钮测试 Cloudflare 边缘节点连通性。";
   $("#xyzLogoutBtn").hidden = !loggedIn;
-  $("#xyzLoginBox").hidden = loggedIn;
+  $("#xyzCheckBtn").textContent = loggedIn ? "测试节点与 Token" : "测试节点连通性";
 }
 
 async function refreshStorageStats(): Promise<void> {
@@ -826,6 +832,7 @@ function openSettings(focusSection?: SettingsTab): void {
   $<HTMLInputElement>("#sConc").value = String(settings.concurrency);
   $("#checkMsg").textContent = "";
   $("#xyzLoginMsg").textContent = "";
+  $<HTMLTextAreaElement>("#xyzTokenInput").value = "";
   updateAdvLlmScent();
 
   $("#sDotLlm").className = `dot ${hasKey ? "ok" : "warn"}`;
@@ -919,92 +926,107 @@ $("#checkBtn").addEventListener("click", async () => {
   msg.textContent = r.message;
 });
 
-// Xiaoyuzhou SMS Login Controls
-$("#xyzSendCodeBtn").addEventListener("click", async () => {
-  const phone = $<HTMLInputElement>("#xyzPhone").value.trim();
-  const areaCode = $<HTMLInputElement>("#xyzArea").value.trim() || "+86";
-  const msg = $("#xyzLoginMsg");
-  const btn = $<HTMLButtonElement>("#xyzSendCodeBtn");
-  if (!phone) {
-    msg.style.color = "var(--err)";
-    msg.textContent = "请先输入手机号";
-    return;
-  }
-  btn.disabled = true;
-  msg.style.color = "var(--muted)";
-  msg.textContent = "正在发送验证码…";
-  try {
-    await edgePost("/api/xiaoyuzhou/send-code", { phone, areaCode });
-    msg.style.color = "var(--ok)";
-    msg.textContent = "验证码已发送，请查收短信";
-    let left = 60;
-    btn.textContent = `${left}s`;
-    clearInterval(smsCountdownTimer);
-    smsCountdownTimer = window.setInterval(() => {
-      left--;
-      if (left <= 0) {
-        clearInterval(smsCountdownTimer);
-        btn.disabled = false;
-        btn.textContent = "重新发送";
-      } else {
-        btn.textContent = `${left}s`;
-      }
-    }, 1000);
-  } catch (err) {
-    btn.disabled = false;
-    msg.style.color = "var(--err)";
-    msg.textContent = err instanceof Error ? err.message : String(err);
-  }
-});
+// Xiaoyuzhou Token Import & Connectivity Check
+interface XyzCheckResponse {
+  ok: boolean;
+  reachable: boolean;
+  authenticated: boolean;
+  upstreamStatus: number;
+  message: string;
+  refreshedTokens?: { accessToken: string; refreshToken: string } | null;
+}
 
-$("#xyzLoginBtn").addEventListener("click", async () => {
-  const phone = $<HTMLInputElement>("#xyzPhone").value.trim();
-  const areaCode = $<HTMLInputElement>("#xyzArea").value.trim() || "+86";
-  const verifyCode = $<HTMLInputElement>("#xyzCode").value.trim();
+async function runXyzConnectionCheck(sess: XyzSession | null): Promise<void> {
   const msg = $("#xyzLoginMsg");
-  const btn = $<HTMLButtonElement>("#xyzLoginBtn");
-  if (!phone || !verifyCode) {
-    msg.style.color = "var(--err)";
-    msg.textContent = "请填写手机号和短信验证码";
-    return;
-  }
-  btn.disabled = true;
+  const checkBtn = $<HTMLButtonElement>("#xyzCheckBtn");
+  checkBtn.disabled = true;
   msg.style.color = "var(--muted)";
-  msg.textContent = "正在登录…";
+  msg.textContent = sess?.accessToken
+    ? "正在通过边缘节点测试 api.xiaoyuzhoufm.com 连通性与 Token…"
+    : "正在测试边缘节点能否直连 api.xiaoyuzhoufm.com…";
   try {
-    const res = await edgePost<XyzSession & { ok: boolean }>("/api/xiaoyuzhou/login", {
-      phone,
-      verifyCode,
-      areaCode,
-    });
-    xyzSession = {
-      accessToken: res.accessToken,
-      refreshToken: res.refreshToken,
-      deviceId: res.deviceId,
-      uid: res.uid,
-      nickname: res.nickname,
-      savedAt: res.savedAt || Date.now(),
-    };
-    saveXyzSession(xyzSession);
-    $<HTMLInputElement>("#xyzCode").value = "";
-    renderXyzSettingsPanel();
-    updateSettingsScent();
-    toast(`已登录小宇宙：${xyzSession.nickname || "成功"}`);
+    const headers: Record<string, string> = {};
+    if (sess?.accessToken) headers["x-xyz-access-token"] = sess.accessToken;
+    if (sess?.refreshToken) headers["x-xyz-refresh-token"] = sess.refreshToken;
+    if (sess?.deviceId) headers["x-xyz-device-id"] = sess.deviceId;
+    const res = await edgePost<XyzCheckResponse>("/api/xiaoyuzhou/check", {}, headers);
+    if (res.refreshedTokens && sess) {
+      xyzSession = {
+        ...sess,
+        accessToken: res.refreshedTokens.accessToken,
+        refreshToken: res.refreshedTokens.refreshToken,
+        savedAt: Date.now(),
+      };
+      saveXyzSession(xyzSession);
+      renderXyzSettingsPanel();
+      updateSettingsScent();
+    }
+    msg.style.color = res.ok ? "var(--ok)" : "var(--err)";
+    msg.textContent = res.message;
   } catch (err) {
     msg.style.color = "var(--err)";
     msg.textContent = err instanceof Error ? err.message : String(err);
   } finally {
-    btn.disabled = false;
+    checkBtn.disabled = false;
+  }
+}
+
+$("#xyzPickFileBtn").addEventListener("click", () => {
+  $<HTMLInputElement>("#xyzTokenFile").click();
+});
+
+$<HTMLInputElement>("#xyzTokenFile").addEventListener("change", async (e) => {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    $<HTMLTextAreaElement>("#xyzTokenInput").value = text.trim();
+    $("#xyzLoginMsg").style.color = "var(--muted)";
+    $("#xyzLoginMsg").textContent = `已读取 ${file.name}，点击「导入并测试连通性」保存。`;
+  } catch (err) {
+    $("#xyzLoginMsg").style.color = "var(--err)";
+    $("#xyzLoginMsg").textContent = `读取文件失败：${err instanceof Error ? err.message : String(err)}`;
   }
 });
 
+$("#xyzImportBtn").addEventListener("click", async () => {
+  const raw = $<HTMLTextAreaElement>("#xyzTokenInput").value;
+  const msg = $("#xyzLoginMsg");
+  const btn = $<HTMLButtonElement>("#xyzImportBtn");
+  try {
+    const parsed = parseXyzTokenInput(raw);
+    xyzSession = parsed;
+    saveXyzSession(xyzSession);
+    $<HTMLTextAreaElement>("#xyzTokenInput").value = "";
+    renderXyzSettingsPanel();
+    updateSettingsScent();
+    toast("小宇宙 Token 已保存到本机浏览器");
+    btn.disabled = true;
+    try {
+      await runXyzConnectionCheck(xyzSession);
+    } finally {
+      btn.disabled = false;
+    }
+  } catch (err) {
+    msg.style.color = "var(--err)";
+    msg.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+$("#xyzCheckBtn").addEventListener("click", () => {
+  void runXyzConnectionCheck(xyzSession);
+});
+
 $("#xyzLogoutBtn").addEventListener("click", () => {
-  if (!confirm("退出小宇宙登录并清除浏览器中保存的登录令牌？")) return;
+  if (!confirm("清除浏览器中保存的小宇宙 Token？")) return;
   clearXyzSession();
   xyzSession = null;
+  $("#xyzLoginMsg").textContent = "";
   renderXyzSettingsPanel();
   updateSettingsScent();
-  toast("已退出小宇宙并清除本地令牌");
+  toast("已清除本地小宇宙 Token");
 });
 
 // Local Data Management
@@ -1473,7 +1495,7 @@ const podcastUI = createTranscriptController({
   fetchOne: async (url) => {
     const sess = loadXyzSession();
     if (!sess?.accessToken) {
-      throw new Error("请先在「设置 → 小宇宙登录」完成短信登录");
+      throw new Error("请先在「设置 → 小宇宙 Token」导入你的 token.json 或 Token");
     }
     const res = await edgePost<{
       transcript: StoredPodcast;

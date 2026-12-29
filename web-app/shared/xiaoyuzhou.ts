@@ -1,7 +1,6 @@
 import { EdgeHttpError } from "./http";
 
 const API_BASE = "https://api.xiaoyuzhoufm.com";
-const PODCASTER_BASE = "https://podcaster-api.xiaoyuzhoufm.com";
 const APP_UA = "Xiaoyuzhou/2.99.1(android 28)";
 
 const EID_RE = /^[0-9a-f]{24}$/i;
@@ -17,17 +16,6 @@ export function parseEpisodeId(raw: string): string {
     "invalid_url",
     "没认出单集链接，应形如 https://www.xiaoyuzhoufm.com/episode/<24 位 id>",
   );
-}
-
-function webHeaders(): Record<string, string> {
-  return {
-    accept: "application/json, text/plain, */*",
-    "content-type": "application/json;charset=UTF-8",
-    origin: "https://podcaster.xiaoyuzhoufm.com",
-    referer: "https://podcaster.xiaoyuzhoufm.com/",
-    "user-agent":
-      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36",
-  };
 }
 
 function appHeaders(accessToken?: string, deviceId?: string): Record<string, string> {
@@ -56,76 +44,19 @@ function appHeaders(accessToken?: string, deviceId?: string): Record<string, str
   return headers;
 }
 
-export async function sendSmsCode(phone: string, areaCode = "+86") {
-  const cleanPhone = (phone || "").trim();
-  if (!cleanPhone) {
-    throw new EdgeHttpError(400, "missing_phone", "请填写手机号");
-  }
-  const res = await fetch(`${PODCASTER_BASE}/v1/auth/send-code`, {
-    method: "POST",
-    headers: webHeaders(),
-    body: JSON.stringify({
-      mobilePhoneNumber: cleanPhone,
-      areaCode: (areaCode || "+86").trim(),
-    }),
-  });
-  if (!res.ok) {
-    const body = (await res.text()).slice(0, 200);
-    throw new EdgeHttpError(
-      res.status >= 400 && res.status < 500 ? 400 : 502,
-      "send_code_failed",
-      `发送验证码失败（HTTP ${res.status}）：${body || "请检查手机号格式或稍后重试"}`,
-    );
-  }
-  return { ok: true };
-}
-
-export async function loginWithSms(phone: string, verifyCode: string, areaCode = "+86") {
-  const cleanPhone = (phone || "").trim();
-  const cleanCode = (verifyCode || "").trim();
-  if (!cleanPhone || !cleanCode) {
-    throw new EdgeHttpError(400, "missing_fields", "请填写手机号和短信验证码");
-  }
-  const res = await fetch(`${PODCASTER_BASE}/v1/auth/login-with-sms`, {
-    method: "POST",
-    headers: webHeaders(),
-    body: JSON.stringify({
-      areaCode: (areaCode || "+86").trim(),
-      verifyCode: cleanCode,
-      mobilePhoneNumber: cleanPhone,
-    }),
-  });
-  if (!res.ok) {
-    const body = (await res.text()).slice(0, 200);
-    throw new EdgeHttpError(
-      401,
-      "login_failed",
-      `小宇宙登录失败（HTTP ${res.status}）：验证码可能错误或已过期 ${body ? `(${body})` : ""}`,
-    );
-  }
-
-  const accessToken = res.headers.get("x-jike-access-token");
-  const refreshToken = res.headers.get("x-jike-refresh-token");
-  if (!accessToken || !refreshToken) {
-    throw new EdgeHttpError(502, "no_token", "登录响应缺少访问令牌，请稍后重试");
-  }
-  const data = (await res.json()) as { data?: { user?: { uid?: string; nickname?: string } } };
-  const user = data.data?.user || {};
-  return {
-    ok: true,
-    accessToken,
-    refreshToken,
-    deviceId: crypto.randomUUID(),
-    uid: user.uid || "",
-    nickname: user.nickname || "",
-    savedAt: Date.now(),
-  };
-}
-
 export interface XyzAuth {
   accessToken: string;
   refreshToken?: string;
   deviceId?: string;
+}
+
+export interface XyzCheckResult {
+  ok: boolean;
+  reachable: boolean;
+  authenticated: boolean;
+  upstreamStatus: number;
+  message: string;
+  refreshedTokens: { accessToken: string; refreshToken: string } | null;
 }
 
 async function refreshAccessToken(
@@ -153,9 +84,129 @@ async function refreshAccessToken(
   return { accessToken: newAccess, refreshToken: newRefresh };
 }
 
+function summarizeErrorBody(raw: string): string {
+  const text = raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  return text.slice(0, 160);
+}
+
+/**
+ * Stateless connectivity & credential check against `api.xiaoyuzhoufm.com`.
+ *
+ * - Without a token: probes whether this edge node can reach `api.xiaoyuzhoufm.com`
+ *   (401 = gateway reachable and waiting for token; 403 = blocked by WAF/OpenResty).
+ * - With a token: validates both edge reachability and token authenticity (with 401 refresh).
+ */
+export async function checkXiaoyuzhouConnection(
+  auth?: Partial<XyzAuth>,
+): Promise<XyzCheckResult> {
+  const deviceId = auth?.deviceId || crypto.randomUUID();
+  let accessToken = (auth?.accessToken || "").trim();
+  let refreshToken = (auth?.refreshToken || "").trim();
+  let refreshedTokens: { accessToken: string; refreshToken: string } | null = null;
+
+  if (!accessToken) {
+    const res = await fetch(`${API_BASE}/v1/episode/get?eid=000000000000000000000000`, {
+      method: "GET",
+      headers: appHeaders(undefined, deviceId),
+    });
+    if (res.status === 401) {
+      return {
+        ok: true,
+        reachable: true,
+        authenticated: false,
+        upstreamStatus: 401,
+        message: "当前边缘节点可直连 api.xiaoyuzhoufm.com（未被 403 拦截），导入有效 Token 即可抓取字幕",
+        refreshedTokens: null,
+      };
+    }
+    if (res.status === 403) {
+      return {
+        ok: false,
+        reachable: false,
+        authenticated: false,
+        upstreamStatus: 403,
+        message:
+          "当前云端边缘节点访问 api.xiaoyuzhoufm.com 被小宇宙 WAF 拦截（HTTP 403），无法从 Cloudflare 节点直接拉取小宇宙字幕",
+        refreshedTokens: null,
+      };
+    }
+    const preview = summarizeErrorBody(await res.text());
+    return {
+      ok: res.ok,
+      reachable: res.status < 500,
+      authenticated: false,
+      upstreamStatus: res.status,
+      message: `边缘节点返回 HTTP ${res.status}${preview ? `：${preview}` : ""}`,
+      refreshedTokens: null,
+    };
+  }
+
+  const probeAuthed = () =>
+    fetch(`${API_BASE}/v1/subscription/list`, {
+      method: "POST",
+      headers: appHeaders(accessToken, deviceId),
+      body: JSON.stringify({ limit: "1", sortOrder: "desc", sortBy: "subscribedAt" }),
+    });
+
+  let res = await probeAuthed();
+  if (res.status === 401 && refreshToken) {
+    const refreshed = await refreshAccessToken(refreshToken, deviceId);
+    if (refreshed) {
+      accessToken = refreshed.accessToken;
+      refreshToken = refreshed.refreshToken;
+      refreshedTokens = refreshed;
+      res = await probeAuthed();
+    }
+  }
+
+  if (res.ok) {
+    return {
+      ok: true,
+      reachable: true,
+      authenticated: true,
+      upstreamStatus: res.status,
+      message: refreshedTokens
+        ? "边缘节点可直连 api.xiaoyuzhoufm.com，Token 已自动刷新并验证通过"
+        : "边缘节点可直连 api.xiaoyuzhoufm.com，Token 验证通过，可直接抓取字幕",
+      refreshedTokens,
+    };
+  }
+  if (res.status === 403) {
+    return {
+      ok: false,
+      reachable: false,
+      authenticated: false,
+      upstreamStatus: 403,
+      message:
+        "当前云端边缘节点访问 api.xiaoyuzhoufm.com 被小宇宙 WAF 拦截（HTTP 403），即使导入 Token 也无法在 Cloudflare 节点拉取字幕",
+      refreshedTokens,
+    };
+  }
+  if (res.status === 401) {
+    return {
+      ok: false,
+      reachable: true,
+      authenticated: false,
+      upstreamStatus: 401,
+      message:
+        "边缘节点可连通 api.xiaoyuzhoufm.com（未被 403 拦截），但当前 Token 已失效或格式有误，请重新导入",
+      refreshedTokens: null,
+    };
+  }
+  const preview = summarizeErrorBody(await res.text());
+  return {
+    ok: false,
+    reachable: res.status < 500,
+    authenticated: false,
+    upstreamStatus: res.status,
+    message: `连接测试失败（HTTP ${res.status}）${preview ? `：${preview}` : ""}`,
+    refreshedTokens,
+  };
+}
+
 export async function fetchXiaoyuzhouTranscript(rawUrl: string, auth: XyzAuth) {
   if (!auth.accessToken) {
-    throw new EdgeHttpError(401, "not_logged_in", "请先在「设置 → 播客字幕」登录你的小宇宙账号");
+    throw new EdgeHttpError(401, "not_logged_in", "请先在「设置 → 小宇宙 Token」导入你的小宇宙凭证");
   }
   const eid = parseEpisodeId(rawUrl);
   const deviceId = auth.deviceId || crypto.randomUUID();
@@ -182,7 +233,7 @@ export async function fetchXiaoyuzhouTranscript(rawUrl: string, auth: XyzAuth) {
         throw new EdgeHttpError(
           401,
           "auth_expired",
-          "小宇宙登录态已过期，请前往「设置 → 播客字幕」重新通过短信验证码登录",
+          "小宇宙 Token 已过期且无法自动刷新，请前往「设置 → 小宇宙 Token」重新导入",
         );
       }
       accessToken = refreshed.accessToken;
@@ -190,8 +241,15 @@ export async function fetchXiaoyuzhouTranscript(rawUrl: string, auth: XyzAuth) {
       refreshedTokens = refreshed;
       res = await doFetch();
     }
+    if (res.status === 403) {
+      throw new EdgeHttpError(
+        403,
+        "waf_blocked",
+        "当前 Cloudflare 边缘节点访问 api.xiaoyuzhoufm.com 被小宇宙 OpenResty 拦截（HTTP 403），无法从此节点直接拉取字幕",
+      );
+    }
     if (!res.ok) {
-      const preview = (await res.text()).slice(0, 200);
+      const preview = summarizeErrorBody(await res.text());
       throw new EdgeHttpError(
         502,
         "api_error",

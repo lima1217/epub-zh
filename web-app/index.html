@@ -91,11 +91,11 @@
       <div class="banner-copy">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
         <div>
-          <strong>尚未登录小宇宙账号</strong>
-          <span>使用你自己的手机号短信登录后即可拉取小宇宙官方文稿，登录凭证仅保存在本机浏览器。</span>
+          <strong>尚未导入小宇宙 Token</strong>
+          <span>粘贴你的 <code>token.json</code> 或 <code>x-jike-access-token</code> 即可抓取官方文稿，凭证仅保存在本机浏览器。</span>
         </div>
       </div>
-      <button class="primary sm open-settings" data-section="podcast" type="button">短信登录小宇宙</button>
+      <button class="primary sm open-settings" data-section="podcast" type="button">导入小宇宙 Token</button>
     </div>
 
     <div class="fetch-card">
@@ -269,7 +269,7 @@
         <span class="dot" id="sDotLlm"></span>EPUB 翻译
       </button>
       <button type="button" role="tab" data-stab="podcast" aria-selected="false">
-        <span class="dot" id="sDotPodcast"></span>小宇宙登录
+        <span class="dot" id="sDotPodcast"></span>小宇宙 Token
       </button>
       <button type="button" role="tab" data-stab="storage" aria-selected="false">
         本地数据
@@ -351,39 +351,50 @@
         </details>
       </div>
 
-      <!-- Panel 2: Xiaoyuzhou SMS Login -->
+      <!-- Panel 2: Xiaoyuzhou Token Import & Connectivity Check -->
       <div id="spanel-podcast" hidden>
         <div class="status-card" id="xyzCard">
           <span class="dot" id="xyzDot" style="margin-top:5px"></span>
           <div style="flex:1;min-width:0">
-            <strong id="xyzStatusTitle">未登录小宇宙</strong>
-            <span id="xyzStatus">登录后即可抓取小宇宙单集官方文稿。登录凭证仅存在你的浏览器本地，服务端不保存。</span>
+            <strong id="xyzStatusTitle">尚未导入小宇宙 Token</strong>
+            <span id="xyzStatus">导入你自己的 token.json 或 x-jike-access-token 即可抓取小宇宙官方文稿。凭证仅存在本机浏览器，服务端不保存。</span>
           </div>
-          <button type="button" class="sm danger" id="xyzLogoutBtn" hidden>退出登录</button>
+          <button type="button" class="sm danger" id="xyzLogoutBtn" hidden>清除 Token</button>
         </div>
 
-        <div id="xyzLoginBox">
-          <div class="field">
-            <div class="field-head">
-              <label for="xyzPhone">手机号</label>
-            </div>
-            <div class="inline-row">
-              <input id="xyzArea" type="text" value="+86" style="width:74px;flex:none;text-align:center" aria-label="国际区号">
-              <input id="xyzPhone" type="tel" autocomplete="tel" placeholder="输入小宇宙绑定的手机号">
-              <button type="button" class="sm" id="xyzSendCodeBtn">发送验证码</button>
-            </div>
+        <div class="field">
+          <div class="field-head">
+            <label for="xyzTokenInput">粘贴 <code>token.json</code> 或 Token</label>
+            <button type="button" class="subtle sm" id="xyzPickFileBtn">从文件读取 token.json</button>
+            <input type="file" id="xyzTokenFile" accept=".json,application/json,text/plain" hidden>
           </div>
-          <div class="field">
-            <div class="field-head">
-              <label for="xyzCode">短信验证码</label>
-            </div>
-            <div class="inline-row">
-              <input id="xyzCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="输入收到的短信验证码">
-              <button type="button" class="primary sm" id="xyzLoginBtn">登录小宇宙</button>
-            </div>
-          </div>
-          <div id="xyzLoginMsg" class="field-hint"></div>
+          <textarea
+            id="xyzTokenInput"
+            rows="5"
+            spellcheck="false"
+            placeholder='支持三种格式：&#10;1. 直接粘贴 xyz 的 token.json 全文&#10;2. 粘贴响应头（x-jike-access-token: ... / x-jike-refresh-token: ...）&#10;3. 直接粘贴单个 x-jike-access-token 字符串'
+          ></textarea>
+          <div class="field-hint">支持包含 <code>refresh_token</code> 的完整 JSON（401 时可自动续期）；仅保存在当前浏览器 <code>localStorage</code>。</div>
         </div>
+
+        <div class="check-row">
+          <button type="button" class="primary sm" id="xyzImportBtn">导入并测试连通性</button>
+          <button type="button" class="sm" id="xyzCheckBtn">测试节点连通性</button>
+        </div>
+        <div id="xyzLoginMsg" class="field-hint" style="margin-top:8px"></div>
+
+        <details class="panel-disc" id="xyzHelp">
+          <summary>
+            <span class="sum-left">
+              <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              如何获取自己的小宇宙 token.json / Token？
+            </span>
+          </summary>
+          <div class="disc-body" style="font-size:12.5px;color:var(--text-2);line-height:1.65">
+            <div><strong>方式 A（本机已登录过 xyz）：</strong>直接选择或粘贴本机 <code>~/cc-workspace/state/xiaoyuzhou/token.json</code>（或 <code>$XIAOYUZHOU_STATE_DIR/xiaoyuzhou/token.json</code>）的全文。</div>
+            <div style="margin-top:6px"><strong>方式 B（浏览器开发者工具）：</strong>在小宇宙网页版登录后，打开 DevTools → Network，从任意请求/响应头中复制 <code>x-jike-access-token</code>（可选连同 <code>x-jike-refresh-token</code>）粘贴到上方即可。</div>
+          </div>
+        </details>
       </div>
 
       <!-- Panel 3: Local Data & Privacy -->

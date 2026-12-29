@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { parseEpisodeId } from "../shared/xiaoyuzhou";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkXiaoyuzhouConnection, parseEpisodeId } from "../shared/xiaoyuzhou";
+import { parseXyzTokenInput } from "../src/lib/xyzToken";
 import {
   decodeHtmlEntities,
   parseCaptionXml,
@@ -108,5 +109,88 @@ describe("youtube & xiaoyuzhou shared parsing and formatting", () => {
       fetched: 1700000000,
     });
     expect(ytMd).toContain("English（自动生成）");
+  });
+});
+
+describe("xiaoyuzhou token import and connectivity check", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("parses xyz token.json, HTTP header lines, and bare token string", () => {
+    const fromJson = parseXyzTokenInput(
+      JSON.stringify({
+        access_token: "acc-1234567890abcdef",
+        refresh_token: "ref-1234567890abcdef",
+        device_id: "dev-1",
+        uid: "u-1",
+        nickname: "测试用户",
+      }),
+    );
+    expect(fromJson.accessToken).toBe("acc-1234567890abcdef");
+    expect(fromJson.refreshToken).toBe("ref-1234567890abcdef");
+    expect(fromJson.deviceId).toBe("dev-1");
+    expect(fromJson.nickname).toBe("测试用户");
+
+    const fromHeaders = parseXyzTokenInput(
+      "x-jike-access-token: Bearer header-tok-1234567890\nx-jike-refresh-token: header-ref-1234567890",
+    );
+    expect(fromHeaders.accessToken).toBe("header-tok-1234567890");
+    expect(fromHeaders.refreshToken).toBe("header-ref-1234567890");
+
+    const fromBare = parseXyzTokenInput("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.baretoken");
+    expect(fromBare.accessToken).toBe("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.baretoken");
+    expect(fromBare.refreshToken).toBe("");
+
+    expect(() => parseXyzTokenInput("{broken")).toThrow(/JSON/);
+    expect(() => parseXyzTokenInput("short")).toThrow(/长度过短/);
+  });
+
+  it("distinguishes reachable 401 vs WAF-blocked 403 and validates token with refresh", async () => {
+    // 1. Unauthenticated probe: 401 means api.xiaoyuzhoufm.com is reachable (not blocked by 403)
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response("Unauthorized", { status: 401 }),
+    );
+    const probeOk = await checkXiaoyuzhouConnection();
+    expect(probeOk.reachable).toBe(true);
+    expect(probeOk.ok).toBe(true);
+    expect(probeOk.upstreamStatus).toBe(401);
+
+    // 2. Unauthenticated probe: 403 means WAF blocked
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response("<html><title>403 Forbidden</title><center>openresty</center></html>", {
+        status: 403,
+      }),
+    );
+    const probeBlocked = await checkXiaoyuzhouConnection();
+    expect(probeBlocked.reachable).toBe(false);
+    expect(probeBlocked.ok).toBe(false);
+    expect(probeBlocked.upstreamStatus).toBe(403);
+
+    // 3. Authenticated probe with 401 -> refresh -> 200
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+      .mockResolvedValueOnce(
+        new Response("{}", {
+          status: 200,
+          headers: {
+            "x-jike-access-token": "new-acc-token",
+            "x-jike-refresh-token": "new-ref-token",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [] }), { status: 200 }));
+
+    const authed = await checkXiaoyuzhouConnection({
+      accessToken: "old-acc",
+      refreshToken: "old-ref",
+      deviceId: "dev-1",
+    });
+    expect(authed.ok).toBe(true);
+    expect(authed.authenticated).toBe(true);
+    expect(authed.refreshedTokens).toEqual({
+      accessToken: "new-acc-token",
+      refreshToken: "new-ref-token",
+    });
   });
 });

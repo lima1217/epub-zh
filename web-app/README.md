@@ -3,7 +3,7 @@
 面向公网发布的网页版工作台，保留 **EPUB 翻译**、**小宇宙播客字幕**、**YouTube 字幕** 三个功能，并保证**所有重要数据留在用户浏览器本地，服务端零存储**：
 
 - **EPUB 翻译**：100% 浏览器本地解包/翻译/打包，API Key 存在 `localStorage`，电子书原件、章节断点与译好的 EPUB 存在 `IndexedDB`，大模型请求由浏览器直连用户配置的 OpenAI 兼容接口。
-- **小宇宙 / YouTube 字幕**：仅通过同项目内的无状态 Cloudflare Pages Functions（`functions/api/`）解决浏览器 CORS 限制，所有响应带 `Cache-Control: no-store`，不保存账号、令牌或字幕；小宇宙由用户在前端用自己手机号短信登录，令牌存在本机 `localStorage`，抓取到的字幕存在本机 `IndexedDB`。
+- **小宇宙 / YouTube 字幕**：仅通过同项目内的无状态 Cloudflare Pages Functions（`functions/api/`）解决浏览器 CORS 限制，所有响应带 `Cache-Control: no-store`，不保存账号、令牌或字幕；小宇宙支持在前端导入 `token.json` 或 `x-jike-access-token`（仅存在本机 `localStorage`），并提供边缘节点连通性检测；抓取到的字幕存在本机 `IndexedDB`。
 
 ## 本地开发与测试
 
