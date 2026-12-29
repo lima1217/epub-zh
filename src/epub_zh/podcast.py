@@ -13,15 +13,17 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from epub_zh.metadata import safe_filename
-from epub_zh.transcripts import TranscriptError, fmt_ts
+from epub_zh.common import safe_filename
+from epub_zh.config import FieldSpec
+from epub_zh.transcripts import TranscriptError, TranscriptStore, fmt_ts, render_timestamped
 
-_EID = re.compile(r"^[0-9a-f]{24}$")
+EID_RE = re.compile(r"^[0-9a-f]{24}$")
 _EID_IN_URL = re.compile(r"xiaoyuzhoufm\.com/episode/([0-9a-f]{24})")
 _SENTENCE_END = tuple("。？！?!.…；;”’」』）)]")
 CN_TZ = timezone(timedelta(hours=8))
@@ -47,7 +49,7 @@ class Transcript:
     fetched: float = 0.0
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Transcript":
+    def from_dict(cls, data: dict[str, Any]) -> Transcript:
         return cls(**{k: data[k] for k in cls.__dataclass_fields__ if k in data})
 
     def to_dict(self) -> dict[str, Any]:
@@ -117,7 +119,7 @@ class Transcript:
         return "\n".join(lines)
 
     def to_timestamped(self) -> str:
-        return "".join(f"[{fmt_ts(ms)}] {text}\n" for ms, text in self.paragraphs())
+        return render_timestamped(self.paragraphs())
 
 
 def parse_episode_id(text: str) -> str:
@@ -126,7 +128,7 @@ def parse_episode_id(text: str) -> str:
     m = _EID_IN_URL.search(text)
     if m:
         return m.group(1)
-    if _EID.match(text):
+    if EID_RE.match(text):
         return text
     raise PodcastError("没认出单集链接，应形如 https://www.xiaoyuzhoufm.com/episode/<24 位 id>")
 
@@ -143,7 +145,7 @@ def find_xyz() -> str | None:
     return str(fallback) if fallback.is_file() else None
 
 
-def run_xyz(args: list[str]) -> "subprocess.CompletedProcess[str]":
+def run_xyz(args: list[str]) -> subprocess.CompletedProcess[str]:
     exe = find_xyz()
     if exe is None:
         raise PodcastError(f"找不到小宇宙命令行工具 xyz，请按 {XYZ_REPO} 的说明安装并登录（也可在“设置”里查看）")
@@ -187,3 +189,29 @@ def fetch_transcript(eid: str, *, runner: Runner = run_xyz) -> Transcript:
         audio_url=ep.get("audio_url") or "",
         segments=[{"startMs": int(s["startMs"]), "text": s["text"]} for s in tr.get("segments", [])],
     )
+
+
+def PodcastStore(directory: Path, runner: Runner = run_xyz) -> TranscriptStore:  # noqa: N802
+    """Xiaoyuzhou transcripts, keyed by episode id."""
+    return TranscriptStore(
+        directory,
+        key_re=EID_RE,
+        load=Transcript.from_dict,
+        fetch=lambda p: fetch_transcript(parse_episode_id(str(p.get("url", ""))), runner=runner),
+        claim=lambda p: parse_episode_id(str(p.get("url", ""))),
+    )
+
+
+class PodcastProvider:
+    """Self-contained Xiaoyuzhou transcript provider for the local web UI."""
+
+    kind = "podcasts"
+
+    def __init__(self, directory: Path, *, runner: Runner = run_xyz) -> None:
+        self.store = PodcastStore(directory, runner=runner)
+
+    def setting_specs(self) -> tuple[FieldSpec, ...]:
+        return ()
+
+    def status_payload(self) -> dict[str, Any]:
+        return {"xyz_path": find_xyz(), "xyz_repo": XYZ_REPO}

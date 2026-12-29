@@ -5,9 +5,12 @@ import math
 import os
 import re
 import tomllib
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Literal
+
+from epub_zh.common import atomic_write_text
 
 # DeepSeek official is the built-in default gateway (OpenAI-compatible).
 DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
@@ -29,9 +32,10 @@ class FieldSpec:
     default: str | int | float | None = None
     int_range: tuple[int, int] | None = None
     float_range: tuple[float, float] | None = None
+    clearable: bool = False  # blank value clears instead of keeping existing
 
 
-# Single source of truth for config fields (parse / merge / resolve / show).
+# Single source of truth for LLM config fields (parse / merge / resolve / show / CLI bounds).
 SETTING_FIELDS: tuple[FieldSpec, ...] = (
     FieldSpec("api_key", env_key="OPENAI_API_KEY"),
     FieldSpec("base_url", env_key="OPENAI_BASE_URL", default=DEFAULT_BASE_URL),
@@ -60,9 +64,17 @@ SETTING_FIELDS: tuple[FieldSpec, ...] = (
         default=DEFAULT_TEMPERATURE,
         float_range=(0.0, 2.0),
     ),
-    # Proxy for the web page's YouTube captions only (the LLM API ignores it).
-    FieldSpec("youtube_proxy", env_key="EPUB_ZH_YOUTUBE_PROXY"),
 )
+
+_FIELD_MAP: dict[str, FieldSpec] = {spec.name: spec for spec in SETTING_FIELDS}
+
+
+def field_spec(name: str) -> FieldSpec:
+    try:
+        return _FIELD_MAP[name]
+    except KeyError as exc:
+        known = ", ".join(_FIELD_MAP)
+        raise ValueError(f"Unknown setting {name!r} (known: {known})") from exc
 
 
 @dataclass(frozen=True)
@@ -74,7 +86,6 @@ class FileConfig:
     batch_chars: int | None = None
     concurrency: int | None = None
     temperature: float | None = None
-    youtube_proxy: str | None = None
 
 
 @dataclass(frozen=True)
@@ -87,7 +98,6 @@ class ResolvedSettings:
     batch_chars: int = DEFAULT_BATCH_CHARS
     concurrency: int = DEFAULT_CONCURRENCY
     temperature: float = DEFAULT_TEMPERATURE
-    youtube_proxy: str | None = None
 
 
 def user_config_path() -> Path:
@@ -101,48 +111,69 @@ def local_config_path(cwd: Path | None = None) -> Path:
     return (cwd or Path.cwd()) / LOCAL_CONFIG_NAME
 
 
-def _coerce_field(spec: FieldSpec, raw: Any, *, path: Path) -> str | int | float | None:
+def _coerce_value(
+    spec: FieldSpec,
+    raw: Any,
+    *,
+    source: str,
+    parse_strings: bool = False,
+) -> str | int | float | None:
+    """Single validation/coercion path for TOML, env, CLI, and config-update inputs."""
     if raw is None:
         return None
     if spec.kind == "str":
         if not isinstance(raw, str):
-            raise ValueError(f"{spec.name} must be a string in {path}")
+            raise ValueError(f"{spec.name} must be a string in {source}")
         return raw or None
     if spec.kind == "float":
+        if parse_strings and isinstance(raw, str):
+            try:
+                raw = float(raw)
+            except ValueError as exc:
+                raise ValueError(f"{spec.name} must be a number in {source}") from exc
         if not isinstance(raw, (int, float)) or isinstance(raw, bool):
-            raise ValueError(f"{spec.name} must be a number in {path}")
+            raise ValueError(f"{spec.name} must be a number in {source}")
         val = float(raw)
         if not math.isfinite(val):
-            raise ValueError(f"{spec.name} must be a finite number in {path}")
+            raise ValueError(f"{spec.name} must be a finite number in {source}")
         if spec.float_range is not None:
             lo, hi = spec.float_range
             if not (lo <= val <= hi):
-                raise ValueError(f"{spec.name} must be {lo}..{hi} in {path}")
+                raise ValueError(f"{spec.name} must be {lo}..{hi} in {source}")
         return val
+    # int
+    if parse_strings and isinstance(raw, str):
+        try:
+            raw = int(raw)
+        except ValueError as exc:
+            raise ValueError(f"{spec.name} must be an integer in {source}") from exc
     if not isinstance(raw, int) or isinstance(raw, bool):
-        raise ValueError(f"{spec.name} must be an integer in {path}")
+        raise ValueError(f"{spec.name} must be an integer in {source}")
     if spec.int_range is not None:
         lo, hi = spec.int_range
         if not (lo <= raw <= hi):
-            raise ValueError(f"{spec.name} must be {lo}..{hi} in {path}")
+            raise ValueError(f"{spec.name} must be {lo}..{hi} in {source}")
     return raw
 
 
-def _parse_toml(path: Path) -> FileConfig:
+def _read_toml_table(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"Config root must be a table: {path}")
-
-    values: dict[str, str | int | float | None] = {}
-    for spec in SETTING_FIELDS:
-        values[spec.name] = _coerce_field(spec, data.get(spec.name), path=path)
-    return FileConfig(**values)  # type: ignore[arg-type]
+    return data
 
 
 def load_file_config(path: Path) -> FileConfig | None:
-    if not path.is_file():
+    data = _read_toml_table(path)
+    if data is None:
         return None
-    return _parse_toml(path)
+    values: dict[str, str | int | float | None] = {
+        spec.name: _coerce_value(spec, data.get(spec.name), source=str(path))
+        for spec in SETTING_FIELDS
+    }
+    return FileConfig(**values)  # type: ignore[arg-type]
 
 
 def merge_file_configs(*configs: FileConfig | None) -> FileConfig:
@@ -161,10 +192,7 @@ def merge_file_configs(*configs: FileConfig | None) -> FileConfig:
 def load_layered_file_config(
     cwd: Path | None = None,
 ) -> tuple[FileConfig, dict[str, str]]:
-    """User config then local project config (local wins).
-
-    Returns merged FileConfig and a map of field → config path that supplied it.
-    """
+    """User config then local project config (local wins)."""
     field_file: dict[str, str] = {}
     configs: list[FileConfig] = []
     for path in (user_config_path(), local_config_path(cwd)):
@@ -178,6 +206,43 @@ def load_layered_file_config(
     return merge_file_configs(*configs), field_file
 
 
+def resolve_extra_setting(
+    spec: FieldSpec,
+    *,
+    cwd: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> tuple[str | int | float | None, str]:
+    """Resolve an optional plugin-owned setting using the same precedence as core settings."""
+    env = environ if environ is not None else os.environ
+    if spec.env_key and env.get(spec.env_key):
+        val = _coerce_value(
+            spec,
+            env[spec.env_key],
+            source=f"env:{spec.env_key}",
+            parse_strings=True,
+        )
+        return val, f"env:{spec.env_key}"
+
+    found_val: str | int | float | None = None
+    found_src = "unset"
+    for path in (user_config_path(), local_config_path(cwd)):
+        data = _read_toml_table(path)
+        if data is None or spec.name not in data:
+            continue
+        coerced = _coerce_value(spec, data.get(spec.name), source=str(path))
+        if coerced is not None:
+            found_val = coerced
+            found_src = str(path)
+        elif spec.clearable:
+            found_val = None
+            found_src = "unset"
+    if found_val is not None:
+        return found_val, found_src
+    if spec.default is not None:
+        return spec.default, "default"
+    return None, "unset"
+
+
 def resolve_settings(
     *,
     cli_api_key: str | None = None,
@@ -187,7 +252,7 @@ def resolve_settings(
     cli_concurrency: int | None = None,
     cli_temperature: float | None = None,
     cwd: Path | None = None,
-    environ: dict[str, str] | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> ResolvedSettings:
     """
     Precedence (high → low):
@@ -212,17 +277,14 @@ def resolve_settings(
         cli = cli_overrides.get(spec.name)
         if cli is not None:
             sources[spec.name] = "cli"
-            resolved[spec.name] = cli
+            resolved[spec.name] = _coerce_value(spec, cli, source="cli")
             continue
         if spec.env_key and env.get(spec.env_key):
-            sources[spec.name] = f"env:{spec.env_key}"
-            raw = env[spec.env_key]
-            if spec.kind == "int":
-                resolved[spec.name] = int(raw)
-            elif spec.kind == "float":
-                resolved[spec.name] = float(raw)
-            else:
-                resolved[spec.name] = raw
+            src = f"env:{spec.env_key}"
+            sources[spec.name] = src
+            resolved[spec.name] = _coerce_value(
+                spec, env[spec.env_key], source=src, parse_strings=True
+            )
             continue
         file_val = getattr(file_cfg, spec.name)
         if file_val is not None:
@@ -248,7 +310,6 @@ def resolve_settings(
     assert isinstance(temperature, float)
     api_key = resolved["api_key"]
     base_url = resolved["base_url"]
-    youtube_proxy = resolved["youtube_proxy"]
     return ResolvedSettings(
         api_key=api_key if isinstance(api_key, str) else None,
         base_url=base_url if isinstance(base_url, str) else None,
@@ -258,7 +319,6 @@ def resolve_settings(
         batch_chars=batch_chars,
         concurrency=concurrency,
         temperature=temperature,
-        youtube_proxy=youtube_proxy if isinstance(youtube_proxy, str) else None,
     )
 
 
@@ -278,66 +338,75 @@ api_key = "sk-..."
 # batch_chars = 3000   # target English characters per API call
 # concurrency = 8      # API calls in flight; lower it if the gateway rate-limits (429)
 # temperature = 1.3    # sampling temperature, 0.0..2.0 (DeepSeek recommends 1.3 for translation)
-# youtube_proxy = "http://127.0.0.1:7890"  # web page YouTube captions only
 """
 
 
 def write_config_template(path: Path, *, force: bool = False) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not force:
         raise FileExistsError(f"Config already exists: {path}")
-    path.write_text(CONFIG_TEMPLATE, encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
+    atomic_write_text(path, CONFIG_TEMPLATE, mode=0o600)
     return path
 
 
-def set_config_value(path: Path, name: str, raw: str) -> str | int | float:
-    """Set one field in a config TOML, keeping comments and other lines.
+def update_config_values(
+    path: Path,
+    updates: Mapping[str, str],
+    *,
+    extra_specs: Iterable[FieldSpec] = (),
+) -> dict[str, str | int | float]:
+    """Validate all ``updates``, then atomically write the TOML file once.
 
-    Replaces the active ``name = ...`` line, else appends one; commented
-    lines are never touched. The result must parse before it is written.
+    Keeps comments and unrelated lines intact; if any field is invalid or the
+    resulting TOML fails to parse, nothing is written to disk.
     """
-    spec = next((s for s in SETTING_FIELDS if s.name == name), None)
-    if spec is None:
-        known = ", ".join(s.name for s in SETTING_FIELDS)
-        raise ValueError(f"Unknown setting {name!r} (known: {known})")
-    value: str | int | float
-    if spec.kind == "int":
-        try:
-            value = int(raw)
-        except ValueError as exc:
-            raise ValueError(f"{name} must be an integer") from exc
-    elif spec.kind == "float":
-        try:
-            value = float(raw)
-        except ValueError as exc:
-            raise ValueError(f"{name} must be a number") from exc
-    else:
-        value = raw
-    _coerce_field(spec, value, path=path)  # range / type check
-    rendered = f"{name} = {value if isinstance(value, (int, float)) else json.dumps(value)}"
+    spec_map = dict(_FIELD_MAP)
+    for spec in extra_specs:
+        spec_map[spec.name] = spec
+
+    parsed: dict[str, str | int | float] = {}
+    for name, raw in updates.items():
+        spec = spec_map.get(name)
+        if spec is None:
+            known = ", ".join(spec_map)
+            raise ValueError(f"Unknown setting {name!r} (known: {known})")
+        if spec.kind == "str":
+            coerced = _coerce_value(spec, raw, source=str(path))
+            # Preserve explicit empty string (e.g. clearing a clearable setting)
+            parsed[name] = "" if coerced is None else coerced
+        else:
+            coerced = _coerce_value(spec, raw, source=str(path), parse_strings=True)
+            assert coerced is not None
+            parsed[name] = coerced
+
+    if not parsed:
+        return {}
 
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     lines = text.splitlines()
-    active = re.compile(rf"^\s*{re.escape(name)}\s*=")
-    hits = [i for i, line in enumerate(lines) if active.match(line)]
-    if hits:
-        lines[hits[0]] = rendered
-    else:
-        lines.append(rendered)
+    for name, value in parsed.items():
+        rendered = f"{name} = {value if isinstance(value, (int, float)) else json.dumps(value)}"
+        active = re.compile(rf"^\s*{re.escape(name)}\s*=")
+        hits = [i for i, line in enumerate(lines) if active.match(line)]
+        if hits:
+            lines[hits[0]] = rendered
+        else:
+            lines.append(rendered)
+
     new_text = "\n".join(lines) + "\n"
     tomllib.loads(new_text)  # raises before anything is written
+    atomic_write_text(path, new_text, mode=0o600)
+    return parsed
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(new_text, encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return value
+
+def set_config_value(
+    path: Path,
+    name: str,
+    raw: str,
+    *,
+    extra_specs: Iterable[FieldSpec] = (),
+) -> str | int | float:
+    """Set one field in a config TOML, keeping comments and other lines."""
+    return update_config_values(path, {name: raw}, extra_specs=extra_specs)[name]
 
 
 def format_settings_rows(settings: ResolvedSettings) -> list[tuple[str, str, str]]:
@@ -355,8 +424,6 @@ def format_settings_rows(settings: ResolvedSettings) -> list[tuple[str, str, str
                 display = "(set)"
         elif spec.name == "base_url":
             display = settings.base_url or f"{DEFAULT_BASE_URL} (default)"
-        elif spec.name == "youtube_proxy":
-            display = settings.youtube_proxy or "(unset)"
         else:
             display = str(getattr(settings, spec.name))
         rows.append((spec.name, display, src))

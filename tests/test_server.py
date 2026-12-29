@@ -13,10 +13,11 @@ from typing import Any
 
 import pytest
 
-from epub_zh import pipeline, server
+from epub_zh import server
 from epub_zh.config import ResolvedSettings
-from epub_zh.epub_io import JobState
-from epub_zh.pipeline import JobProgress, TranslationFailed, run_translate
+from epub_zh.epub_io import state_dir_for
+from epub_zh.jobs import JobProgress, JobState
+from epub_zh.pipeline import TranslationFailed, run_translate
 
 
 def _epub_bytes(paragraphs: list[str], title: str = "测试书") -> bytes:
@@ -73,14 +74,13 @@ def _settings(batch_size: int = 8) -> ResolvedSettings:
 def fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     FakeTranslator.gate = None
     FakeTranslator.fail = False
-    monkeypatch.setattr(pipeline, "Translator", FakeTranslator)
     monkeypatch.setattr(server, "resolve_settings", lambda **_: _settings(batch_size=1))
     monkeypatch.setattr(server, "user_config_path", lambda: tmp_path / "config.toml")
 
 
 @pytest.fixture
 def app(tmp_path: Path):
-    manager = server.JobManager(tmp_path / "jobs")
+    manager = server.JobManager(tmp_path / "jobs", translator_factory=FakeTranslator)
     httpd = server.make_server(port=0, manager=manager)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -100,6 +100,7 @@ def _req(base: str, path: str, method: str = "GET", data: bytes | None = None, h
 
 def _wait_status(base: str, job_id: str, want: str, timeout: float = 5) -> dict:
     deadline = time.time() + timeout
+    job: dict = {}
     while time.time() < deadline:
         _, _, body = _req(base, "/api/jobs")
         job = next(j for j in json.loads(body) if j["id"] == job_id)
@@ -124,7 +125,12 @@ def test_run_translate_reports_progress(tmp_path: Path) -> None:
     src.write_bytes(_epub_bytes(["One.", "Two.", "Three."]))
     seen: list[JobProgress] = []
     run_translate(
-        source=src, output=tmp_path / "o.epub", mode="zh", settings=_settings(batch_size=2), on_progress=seen.append
+        source=src,
+        output=tmp_path / "o.epub",
+        mode="zh",
+        settings=_settings(batch_size=2),
+        translator=FakeTranslator(),
+        on_progress=seen.append,
     )
     assert [(p.blocks_done, p.blocks_total) for p in seen] == [(0, 3), (2, 3), (3, 3)]
     assert seen[-1].docs_done == 1 and seen[-1].fraction == 1.0
@@ -136,10 +142,13 @@ def test_failure_raises_translation_failed_and_saves_state(tmp_path: Path) -> No
     FakeTranslator.fail = True
     out = tmp_path / "o.epub"
     with pytest.raises(TranslationFailed) as info:
-        run_translate(source=src, output=out, mode="zh", settings=_settings())
+        run_translate(
+            source=src, output=out, mode="zh", settings=_settings(), translator=FakeTranslator()
+        )
     assert info.value.doc == "OEBPS/ch1.xhtml"
     state = JobState.load(out.parent / ".epub-zh-state" / "o" / "state.json")
     assert state.failed_doc == "OEBPS/ch1.xhtml" and state.error == "boom"
+    assert state.phase == "failed"
 
 
 # ---- HTTP -------------------------------------------------------------------
@@ -159,7 +168,12 @@ def test_upload_translate_download(app) -> None:
     )
     assert job["download_name"] == "My Book（中英对照）.epub"  # before the title is translated
     assert job["skip_refs"] is True
-    assert json.loads((manager.jobs_dir / job["id"] / "meta.json").read_text())["skip_refs"] is True
+    job_dir = manager.jobs_dir / job["id"]
+    # Single durable job.json, no legacy meta.json split-brain.
+    assert (job_dir / "job.json").is_file()
+    assert not (job_dir / "meta.json").exists()
+    assert json.loads((job_dir / "job.json").read_text())["skip_refs"] is True
+
     done = _wait_status(base, job["id"], "done")
     assert done["percent"] == 100 and done["download_name"] == "中 Dream（中英对照）.epub"
 
@@ -234,7 +248,7 @@ def test_settings_write_never_echo_key(app, tmp_path: Path) -> None:
     assert "base_url" not in text  # blank fields are left alone
 
 
-def test_settings_get_and_save_temperature(app, tmp_path: Path) -> None:
+def test_settings_get_and_save_temperature_atomic(app, tmp_path: Path) -> None:
     base, _ = app
     status, _, body = _req(base, "/api/settings")
     assert status == 200
@@ -247,37 +261,91 @@ def test_settings_get_and_save_temperature(app, tmp_path: Path) -> None:
         assert status == 200
         assert expected in (tmp_path / "config.toml").read_text()
 
+    before = (tmp_path / "config.toml").read_text()
     for bad in ["2.5", "-0.1", "abc"]:
-        payload = json.dumps({"temperature": bad}).encode()
+        payload = json.dumps({"model": "should-not-write", "temperature": bad}).encode()
         status, _, _ = _req(base, "/api/settings", "POST", payload, {"Content-Type": "application/json"})
         assert status == 400
+    assert (tmp_path / "config.toml").read_text() == before
 
 
-def test_restart_restores_jobs(tmp_path: Path) -> None:
+def test_restart_restores_done_cancelled_crashed_and_legacy_jobs(tmp_path: Path) -> None:
     jobs_dir = tmp_path / "jobs"
-    first = server.JobManager(jobs_dir)
+    first = server.JobManager(jobs_dir, translator_factory=FakeTranslator)
     done = first.create(filename="a.epub", mode="zh", data=_epub_bytes(["One."]))
     deadline = time.time() + 5
     while first.get(done.id).status != "done" and time.time() < deadline:
         time.sleep(0.02)
     assert first.get(done.id).status == "done"
-    # a job interrupted mid-run (stand-in for the server being stopped)
-    FakeTranslator.gate = threading.Event()
-    pending = first.create(filename="b.epub", mode="zh", data=_epub_bytes(["Two."]))
-    while first.get(pending.id).status != "running" and time.time() < deadline:
-        time.sleep(0.02)
-    first.cancel(pending.id)
-    FakeTranslator.gate.set()
-    while first.get(pending.id).status != "cancelled" and time.time() < deadline:
-        time.sleep(0.02)
-    assert first.get(pending.id).status == "cancelled"
 
-    second = server.JobManager(jobs_dir)
-    assert second.get(done.id).status == "done"
-    assert second.get(pending.id).status == "failed"
-    assert second.get(pending.id).error  # explains how to continue
-    second.resume(pending.id)
-    deadline = time.time() + 5
-    while second.get(pending.id).status != "done" and time.time() < deadline:
+    # 1. Cleanly cancelled job preserves 'cancelled' phase across restart (not falsely 'failed').
+    FakeTranslator.gate = threading.Event()
+    cancelled = first.create(filename="b.epub", mode="zh", data=_epub_bytes(["Two."]))
+    while first.get(cancelled.id).status != "running" and time.time() < deadline:
         time.sleep(0.02)
-    assert second.get(pending.id).status == "done"
+    first.cancel(cancelled.id)
+    FakeTranslator.gate.set()
+    while first.get(cancelled.id).status != "cancelled" and time.time() < deadline:
+        time.sleep(0.02)
+    assert first.get(cancelled.id).status == "cancelled"
+
+    # 2. Simulate a job crashed mid-run ('running' left on disk).
+    crashed_id = "abcdef012345"
+    crashed_dir = jobs_dir / crashed_id
+    crashed_dir.mkdir(parents=True)
+    (crashed_dir / "source.epub").write_bytes(_epub_bytes(["Three."]))
+    JobState(
+        source=str((crashed_dir / "source.epub").resolve()),
+        output=str((crashed_dir / "output.epub").resolve()),
+        mode="zh",
+        model="m",
+        base_url="",
+        workdir="",
+        phase="running",
+        job_id=crashed_id,
+        filename="c.epub",
+        created=time.time(),
+    ).save(crashed_dir / "job.json")
+
+    # 3. Legacy pre-unification job directory (meta.json + .epub-zh-state/output/state.json).
+    legacy_id = "1234567890ab"
+    legacy_dir = jobs_dir / legacy_id
+    legacy_dir.mkdir(parents=True)
+    (legacy_dir / "source.epub").write_bytes(_epub_bytes(["Four."]))
+    (legacy_dir / "meta.json").write_text(
+        json.dumps(
+            {
+                "id": legacy_id,
+                "filename": "legacy.epub",
+                "mode": "zh",
+                "created": time.time(),
+                "skip_refs": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    legacy_state_path = state_dir_for(legacy_dir / "output.epub") / "state.json"
+    JobState(
+        source=str((legacy_dir / "source.epub").resolve()),
+        output=str((legacy_dir / "output.epub").resolve()),
+        mode="zh",
+        model="m",
+        base_url="",
+        workdir="",
+        phase=None,
+    ).save(legacy_state_path)
+
+    second = server.JobManager(jobs_dir, translator_factory=FakeTranslator)
+    assert second.get(done.id).status == "done"
+    assert second.get(cancelled.id).status == "cancelled"
+    assert second.get(cancelled.id).error is None
+    assert second.get(crashed_id).status == "failed"
+    assert second.get(crashed_id).error  # explains how to continue
+    assert second.get(legacy_id).status == "failed"
+
+    for jid in (cancelled.id, crashed_id, legacy_id):
+        second.resume(jid)
+        deadline = time.time() + 5
+        while second.get(jid).status != "done" and time.time() < deadline:
+            time.sleep(0.02)
+        assert second.get(jid).status == "done"

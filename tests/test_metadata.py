@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 
-from epub_zh import pipeline
+from epub_zh.common import safe_filename
 from epub_zh.config import ResolvedSettings
-from epub_zh.epub_io import JobState
-from epub_zh.metadata import apply_output_metadata, output_title, read_title, safe_filename
+from epub_zh.jobs import JobState
+from epub_zh.metadata import apply_output_metadata, output_title, read_title
 from epub_zh.pipeline import run_translate
 
 OPF = """<?xml version="1.0" encoding="utf-8"?>
@@ -132,13 +132,12 @@ class Fake:
         return ["梦想机器" if t == "The Dream Machine" else f"中:{t}" for t in texts]
 
 
-def test_pipeline_translates_title_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pipeline_translates_title_once(tmp_path: Path) -> None:
     Fake.calls = []
-    monkeypatch.setattr(pipeline, "Translator", Fake)
     src = _epub(tmp_path / "book.epub", "The Dream Machine", ["The Dream Machine", "Body text."])
     out = tmp_path / "out.epub"
     settings = ResolvedSettings("sk-x", None, "m", 40, {}, batch_chars=3000, concurrency=2)
-    run_translate(source=src, output=out, mode="zh", settings=settings)
+    run_translate(source=src, output=out, mode="zh", settings=settings, translator=Fake())
 
     sent = [t for call in Fake.calls for t in call]
     assert sorted(sent) == ["Body text.", "The Dream Machine"]  # title shares the body block's call

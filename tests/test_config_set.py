@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from epub_zh.config import CONFIG_TEMPLATE, set_config_value
+from epub_zh.config import CONFIG_TEMPLATE, set_config_value, update_config_values
 
 
 def test_set_uncomments_nothing_and_appends_when_only_comments(tmp_path: Path) -> None:
@@ -64,4 +64,13 @@ def test_set_rejects_bad_input_without_writing(tmp_path: Path, name: str, value:
     path.write_text('model = "keep"\n', encoding="utf-8")
     with pytest.raises(ValueError):
         set_config_value(path, name, value)
+    assert path.read_text(encoding="utf-8") == 'model = "keep"\n'
+
+
+def test_update_config_values_is_atomic_on_partial_error(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('model = "keep"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="temperature"):
+        update_config_values(path, {"model": "changed", "temperature": "9.9"})
+    # Neither field should be written when validation fails on a later field.
     assert path.read_text(encoding="utf-8") == 'model = "keep"\n'

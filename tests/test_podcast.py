@@ -9,8 +9,16 @@ from pathlib import Path
 
 import pytest
 
-from epub_zh import server
-from epub_zh.podcast import PodcastError, Transcript, fetch_transcript, fmt_ts, parse_episode_id
+from epub_zh import podcast, server
+from epub_zh.podcast import (
+    PodcastError,
+    PodcastProvider,
+    PodcastStore,
+    Transcript,
+    fetch_transcript,
+    parse_episode_id,
+)
+from epub_zh.transcripts import fmt_ts
 
 EID = "6ae0dc3797726cd46758b96b"
 EPISODE = {
@@ -81,10 +89,10 @@ def test_no_subtitle_and_login_errors() -> None:
 @pytest.fixture
 def app(tmp_path: Path):
     manager = server.JobManager(tmp_path / "jobs")
-    store = server.PodcastStore(tmp_path / "podcasts", runner=fake_xyz())
-    httpd = server.make_server(port=0, manager=manager, stores={"podcasts": store})
+    provider = PodcastProvider(tmp_path / "podcasts", runner=fake_xyz())
+    httpd = server.make_server(port=0, manager=manager, providers={"podcasts": provider})
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{httpd.server_address[1]}", store
+    yield f"http://127.0.0.1:{httpd.server_address[1]}", provider.store
     httpd.shutdown()
     httpd.server_close()
 
@@ -110,7 +118,10 @@ def test_http_fetch_list_download_delete(app) -> None:
     assert item["key"] == EID and item["subtitle"] == "独树不成林" and item["date"] == "2026-10-28"
 
     status, _, body = _req(base, f"/api/podcasts/{EID}")
-    assert json.loads(body)["markdown"].startswith("# 372-")
+    detail = json.loads(body)
+    assert detail["markdown"].startswith("# 372-")
+    assert detail["paragraphs"][0] == {"ms": 0, "ts": "00:00", "text": "[Music]"}
+    assert detail["paragraphs"][2]["ts"] == "00:47"
 
     status, headers, body = _req(base, f"/api/podcasts/{EID}/download?format=md")
     assert status == 200 and headers["Content-Type"].startswith("text/markdown")
@@ -120,7 +131,7 @@ def test_http_fetch_list_download_delete(app) -> None:
     assert body.decode().startswith("[00:00] [Music]\n")
 
     # survives a restart: a fresh store reads the same file
-    assert server.PodcastStore(store.dir).get(EID) == Transcript.from_dict(json.loads(store._path(EID).read_text()))
+    assert PodcastStore(store.dir).get(EID) == Transcript.from_dict(json.loads(store._path(EID).read_text()))
 
     assert _req(base, f"/api/podcasts/{EID}", "DELETE")[0] == 200
     assert _req(base, f"/api/podcasts/{EID}")[0] == 404
@@ -137,10 +148,10 @@ def test_http_bad_link_and_traversal(app) -> None:
 def test_settings_report_xyz_install(app, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     base, _ = app
     monkeypatch.setattr(server, "user_config_path", lambda: tmp_path / "config.toml")
-    monkeypatch.setattr(server, "find_xyz", lambda: None)
+    monkeypatch.setattr(podcast, "find_xyz", lambda: None)
     data = json.loads(_req(base, "/api/settings")[2])
     assert data["xyz_path"] is None and data["xyz_repo"] == "https://github.com/lima1217/xiaoyuzhou"
-    monkeypatch.setattr(server, "find_xyz", lambda: "/opt/bin/xyz")
+    monkeypatch.setattr(podcast, "find_xyz", lambda: "/opt/bin/xyz")
     assert json.loads(_req(base, "/api/settings")[2])["xyz_path"] == "/opt/bin/xyz"
 
 

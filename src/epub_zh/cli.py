@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import os
 import tomllib
 from pathlib import Path
 from typing import Optional
 
 import typer
+from rich.console import Console
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskID, TaskProgressColumn, TextColumn
 
 from epub_zh import __version__
+from epub_zh.common import validate_mode
 from epub_zh.config import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_CONCURRENCY,
     DEFAULT_TEMPERATURE,
+    field_spec,
     format_settings_rows,
     local_config_path,
     resolve_settings,
@@ -18,9 +23,27 @@ from epub_zh.config import (
     user_config_path,
     write_config_template,
 )
-from epub_zh.epub_io import JobState
-from epub_zh.pipeline import TranslationFailed, run_dry_run, run_resume, run_translate
-from epub_zh.translate import list_models
+from epub_zh.jobs import (
+    JobEvent,
+    JobFinished,
+    JobStarted,
+    JobState,
+    ProgressUpdated,
+)
+from epub_zh.pipeline import (
+    DryRunReport,
+    TranslationFailed,
+    inspect_epub,
+    run_resume,
+    run_translate,
+)
+from epub_zh.translate import check_gateway
+
+console = Console(stderr=True)
+
+_BATCH_MIN, _BATCH_MAX = field_spec("batch_size").int_range or (1, 40)
+_CONC_MIN, _CONC_MAX = field_spec("concurrency").int_range or (1, 32)
+_TEMP_MIN, _TEMP_MAX = field_spec("temperature").float_range or (0.0, 2.0)
 
 app = typer.Typer(
     name="epub-zh",
@@ -46,6 +69,73 @@ def _require_api_key(api_key: Optional[str]) -> str:
             param_hint="--api-key",
         )
     return api_key
+
+
+def _render_dry_run(report: DryRunReport) -> None:
+    console.print(
+        f"[bold]Source[/]: {report.source}\n"
+        f"[bold]Mode[/]: {report.mode}\n"
+        f"[bold]Docs[/]: {len(report.docs)} total (dry-run, read-only)"
+    )
+    for doc in report.docs:
+        label = ""
+        if doc.is_ref:
+            label = (
+                "  [yellow](bibliography/index: skipped)[/]"
+                if report.skip_refs
+                else "  (bibliography/index)"
+            )
+        console.print(f"  {doc.key}: {doc.block_count} blocks{label}")
+    console.print(
+        f"[bold]To translate[/]: {report.unique_blocks} unique blocks, "
+        f"{report.total_chars:,} chars, ~{report.estimated_calls} API calls"
+    )
+    console.print("[green]Dry run complete (no API calls, no state, no output written).[/]")
+
+
+class _RichJobObserver:
+    """Renders pipeline ``JobEvent``s onto Rich console / progress bar for CLI runs."""
+
+    def __init__(self) -> None:
+        self._progress = Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TaskProgressColumn(),
+            console=console,
+        )
+        self._task: TaskID | None = None
+
+    def __enter__(self) -> _RichJobObserver:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self._progress.live.is_started:
+            self._progress.stop()
+
+    def __call__(self, event: JobEvent) -> None:
+        if isinstance(event, JobStarted):
+            console.print(
+                f"[bold]Source[/]: {event.source}\n"
+                f"[bold]Output[/]: {event.output}\n"
+                f"[bold]Mode[/]: {event.mode}\n"
+                f"[bold]Docs[/]: {event.docs_total} total, {event.docs_pending} pending"
+                + (f", {event.refs_skipped} bibliography/index skipped" if event.refs_skipped else "")
+                + f"\n[bold]Blocks[/]: {event.blocks_total} unique in {event.batches_total} API calls, "
+                f"{event.concurrency} at a time"
+            )
+            self._progress.start()
+            self._task = self._progress.add_task("Translating", total=event.blocks_total or 1)
+        elif isinstance(event, ProgressUpdated) and self._task is not None:
+            self._progress.update(
+                self._task,
+                advance=event.batch_blocks,
+                description=f"{event.progress.docs_done}/{event.progress.docs_total} docs",
+            )
+        elif isinstance(event, JobFinished):
+            if self._progress.live.is_started:
+                self._progress.stop()
+            console.print(f"[green]Wrote[/] {event.output}")
 
 
 @app.command("translate")
@@ -81,24 +171,24 @@ def translate_cmd(
     batch_size: Optional[int] = typer.Option(
         None,
         "--batch-size",
-        min=1,
-        max=40,
+        min=_BATCH_MIN,
+        max=_BATCH_MAX,
         help=f"Max blocks per API call (default: config or {DEFAULT_BATCH_SIZE})",
     ),
     concurrency: Optional[int] = typer.Option(
         None,
         "--concurrency",
         "-j",
-        min=1,
-        max=32,
+        min=_CONC_MIN,
+        max=_CONC_MAX,
         help=f"API calls in flight at once (default: config or {DEFAULT_CONCURRENCY})",
     ),
     temperature: Optional[float] = typer.Option(
         None,
         "--temperature",
-        min=0.0,
-        max=2.0,
-        help=f"Sampling temperature, 0.0..2.0 (default: config or {DEFAULT_TEMPERATURE})",
+        min=_TEMP_MIN,
+        max=_TEMP_MAX,
+        help=f"Sampling temperature, {_TEMP_MIN}..{_TEMP_MAX} (default: config or {DEFAULT_TEMPERATURE})",
     ),
     skip_refs: bool = typer.Option(
         False,
@@ -112,8 +202,10 @@ def translate_cmd(
     ),
 ) -> None:
     """Import an EPUB, translate content, export a new EPUB."""
-    if mode not in {"zh", "bilingual"}:
-        raise typer.BadParameter("mode must be 'zh' or 'bilingual'", param_hint="--mode")
+    try:
+        validated_mode = validate_mode(mode)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--mode") from exc
     if not dry_run and output is None:
         raise typer.BadParameter("--output is required unless --dry-run", param_hint="--output")
 
@@ -126,22 +218,31 @@ def translate_cmd(
         cli_temperature=temperature,
     )
     if dry_run:
-        run_dry_run(
+        report = inspect_epub(
             source=source,
-            mode=mode,
+            mode=validated_mode,
             skip_refs=skip_refs,
             batch_size=settings.batch_size,
             batch_chars=settings.batch_chars,
         )
+        _render_dry_run(report)
         return
 
     assert output is not None  # validated above
     _require_api_key(settings.api_key)
     try:
-        run_translate(
-            source=source, output=output, mode=mode, settings=settings, skip_refs=skip_refs
-        )
+        with _RichJobObserver() as observer:
+            run_translate(
+                source=source,
+                output=output,
+                mode=validated_mode,
+                settings=settings,
+                skip_refs=skip_refs,
+                session_id=os.environ.get("OPENCODE_SESSION"),
+                on_event=observer,
+            )
     except TranslationFailed as exc:
+        console.print(f"[red]{exc}[/]")
         raise typer.Exit(1) from exc
 
 
@@ -163,8 +264,8 @@ def resume_cmd(
         None,
         "--concurrency",
         "-j",
-        min=1,
-        max=32,
+        min=_CONC_MIN,
+        max=_CONC_MAX,
         help=f"API calls in flight at once (default: config or {DEFAULT_CONCURRENCY})",
     ),
 ) -> None:
@@ -172,8 +273,16 @@ def resume_cmd(
     settings = resolve_settings(cli_api_key=api_key, cli_concurrency=concurrency)
     key = _require_api_key(settings.api_key)
     try:
-        run_resume(state_path=state, api_key=key, concurrency=settings.concurrency)
+        with _RichJobObserver() as observer:
+            run_resume(
+                state_path=state,
+                api_key=key,
+                concurrency=settings.concurrency,
+                session_id=os.environ.get("OPENCODE_SESSION"),
+                on_event=observer,
+            )
     except TranslationFailed as exc:
+        console.print(f"[red]{exc}[/]")
         raise typer.Exit(1) from exc
 
 
@@ -238,17 +347,16 @@ def config_check_cmd() -> None:
     """Verify the API key works and the configured model is served (GET /models)."""
     settings = resolve_settings()
     key = _require_api_key(settings.api_key)
-    try:
-        models = list_models(api_key=key, base_url=settings.base_url)
-    except Exception as exc:  # noqa: BLE001 — report any gateway/auth failure
-        typer.echo(f"FAIL  could not list models at {settings.base_url}: {exc}", err=True)
-        raise typer.Exit(1) from exc
-    if settings.model in models:
-        typer.echo(f"OK    model {settings.model} is served by {settings.base_url}")
+    result = check_gateway(api_key=key, base_url=settings.base_url, model=settings.model)
+    if result.ok:
+        typer.echo(f"OK    model {result.model} is served by {result.base_url}")
         return
+    if result.error:
+        typer.echo(f"FAIL  could not list models at {result.base_url}: {result.error}", err=True)
+        raise typer.Exit(1)
     typer.echo(
-        f"FAIL  model {settings.model} [{settings.sources.get('model')}] is not served by "
-        f"{settings.base_url}; available: {', '.join(models) or '(none)'}",
+        f"FAIL  model {result.model} [{settings.sources.get('model')}] is not served by "
+        f"{result.base_url}; available: {', '.join(result.available_models) or '(none)'}",
         err=True,
     )
     raise typer.Exit(1)
@@ -263,7 +371,7 @@ def status_cmd(
     """One-line job progress: running / complete / failed (exit 1 when failed)."""
     job = JobState.load(state)
     typer.echo(job.status_line())
-    if job.failed_doc:
+    if job.effective_phase() == "failed":
         raise typer.Exit(1)
 
 

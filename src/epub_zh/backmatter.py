@@ -14,14 +14,13 @@ their own, so they inherit the mark.
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import unquote
 
 from lxml import etree
 
-from epub_zh.epub_io import _find_opf, _is_within
-from epub_zh.translate import BlockUnit
+from epub_zh.common import local_name
+from epub_zh.epub_io import EpubPackage, parse_xml
+from epub_zh.xhtml import BlockUnit
 
 REF_TYPES = frozenset({"index", "bibliography"})
 _OPS_TYPE = "{http://www.idpf.org/2007/ops}type"
@@ -35,45 +34,32 @@ _TITLE_RE = re.compile(
 _SPLIT_RE = re.compile(r"^(?P<base>.+)_split_(?P<n>\d+)$")
 
 
-def _local(tag: object) -> str:
-    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
-
-
-def _resolve_href(base_dir: Path, href: str, workdir: Path) -> Path | None:
-    href = unquote(href.split("#", 1)[0])
-    if not href:
-        return None
-    path = (base_dir / href).resolve()
-    return path if _is_within(workdir, path) else None
-
-
 def landmark_docs(workdir: Path) -> set[Path]:
     """Docs the package itself labels as index / bibliography (guide + nav landmarks)."""
-    workdir = workdir.resolve()
-    opf = _find_opf(workdir)
+    pkg = EpubPackage.open(workdir)
     found: set[Path] = set()
     nav_hrefs: list[str] = []
-    root = ET.parse(opf).getroot()
+    root = pkg.parse_opf().getroot()
     for el in root.iter():
-        name = _local(el.tag)
+        name = local_name(el.tag)
         if name == "reference" and el.attrib.get("type", "").lower() in REF_TYPES:
-            path = _resolve_href(opf.parent, el.attrib.get("href", ""), workdir)
+            path = pkg.resolve_href(pkg.opf_dir, el.attrib.get("href", ""))
             if path:
                 found.add(path)
         elif name == "item" and "nav" in el.attrib.get("properties", "").split():
             nav_hrefs.append(el.attrib.get("href", ""))
 
     for href in nav_hrefs:
-        nav = _resolve_href(opf.parent, href, workdir)
+        nav = pkg.resolve_href(pkg.opf_dir, href)
         if nav is None or not nav.is_file():
             continue
         try:
-            tree = etree.parse(str(nav), etree.XMLParser(recover=True, resolve_entities=False))
+            tree = parse_xml(nav)
         except etree.XMLSyntaxError:
             continue
         for a in tree.iter("{*}a"):
             if set((a.get(_OPS_TYPE) or "").split()) & REF_TYPES:
-                path = _resolve_href(nav.parent, a.get("href", ""), workdir)
+                path = pkg.resolve_href(nav.parent, a.get("href", ""))
                 if path:
                     found.add(path)
     return found

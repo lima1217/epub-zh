@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -8,10 +9,11 @@ from openai import APIConnectionError, APITimeoutError, AuthenticationError
 
 from epub_zh.translate import (
     DEFAULT_REQUEST_TIMEOUT_S,
-    ParseError,
     Translator,
-    _is_retryable,
+    check_gateway,
+    is_transient_api_error,
 )
+from epub_zh.xhtml import ParseError
 
 
 def _completion(content: str) -> SimpleNamespace:
@@ -20,17 +22,19 @@ def _completion(content: str) -> SimpleNamespace:
     )
 
 
-def test_is_retryable_parse_and_connection() -> None:
-    assert _is_retryable(ParseError("Could not parse 3 numbered translations from model output"))
-    assert not _is_retryable(ValueError("unrelated"))
-    assert _is_retryable(APIConnectionError(request=MagicMock()))
-    assert _is_retryable(APITimeoutError(request=MagicMock()))
+def test_is_transient_api_error_excludes_parse_and_auth() -> None:
+    assert not is_transient_api_error(
+        ParseError("Could not parse 3 numbered translations from model output")
+    )
+    assert not is_transient_api_error(ValueError("unrelated"))
+    assert is_transient_api_error(APIConnectionError(request=MagicMock()))
+    assert is_transient_api_error(APITimeoutError(request=MagicMock()))
     auth = AuthenticationError(
         "nope",
         response=MagicMock(status_code=401, headers={}),
         body=None,
     )
-    assert not _is_retryable(auth)
+    assert not is_transient_api_error(auth)
 
 
 def test_translator_passes_request_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -61,12 +65,14 @@ def test_translate_batch_retries_timeout(monkeypatch: pytest.MonkeyPatch) -> Non
     assert len(sleeps) == 1
 
 
-def test_translate_batch_retries_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_translate_batch_retries_connection_then_fast_parse_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sleeps: list[float] = []
     monkeypatch.setattr("epub_zh.translate.time.sleep", lambda s: sleeps.append(s))
 
     client = MagicMock()
-    # connection error → unparseable multi-line → ok
+    # connection error (backoff sleep) -> unparseable (fast retry, no sleep) -> ok
     client.chat.completions.create.side_effect = [
         APIConnectionError(request=MagicMock()),
         _completion("foo\nbar"),
@@ -77,7 +83,7 @@ def test_translate_batch_retries_then_succeeds(monkeypatch: pytest.MonkeyPatch) 
     tr.client = client
     assert tr.translate_batch(["Hello"]) == ["你好"]
     assert client.chat.completions.create.call_count == 3
-    assert len(sleeps) == 2
+    assert len(sleeps) == 1
 
 
 def test_translate_batch_does_not_retry_auth(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,15 +138,14 @@ def test_translate_batch_passes_custom_temperature() -> None:
     assert client.chat.completions.create.call_args.kwargs["temperature"] == 0.7
 
 
-def test_translate_batch_splits_after_persistent_parse_failure(
+def test_translate_batch_splits_fast_without_backoff_on_parse_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("epub_zh.translate.time.sleep", lambda _s: None)
+    sleeps: list[float] = []
+    monkeypatch.setattr("epub_zh.translate.time.sleep", lambda s: sleeps.append(s))
     client = MagicMock()
 
     def side_effect(**kwargs):  # noqa: ANN003
-        import re
-
         user = kwargs["messages"][1]["content"]
         m = re.search(r"Translate these (\d+) excerpts", user)
         assert m
@@ -151,6 +156,21 @@ def test_translate_batch_splits_after_persistent_parse_failure(
         return _completion("1. 你好")
 
     client.chat.completions.create.side_effect = side_effect
-    tr = Translator(api_key="sk-test", base_url=None, model="m", max_attempts=1)
+    tr = Translator(api_key="sk-test", base_url=None, model="m", max_attempts=6)
     tr.client = client
     assert tr.translate_batch(["A", "B"]) == ["你好", "你好"]
+    # Zero backoff sleeps; 2 attempts on batch of 2 (1 initial + 1 fast parse retry) then 2 singles.
+    assert sleeps == []
+    assert client.chat.completions.create.call_count == 4
+
+
+def test_check_gateway_returns_typed_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    missing = check_gateway(api_key=None, base_url="https://x/v1", model="m")
+    assert not missing.ok and missing.error == "missing_api_key"
+
+    monkeypatch.setattr("epub_zh.translate.list_models", lambda **_: ["a", "m"])
+    ok = check_gateway(api_key="sk-x", base_url="https://x/v1", model="m")
+    assert ok.ok and ok.available_models == ("a", "m")
+
+    bad = check_gateway(api_key="sk-x", base_url="https://x/v1", model="other")
+    assert not bad.ok and bad.error is None and bad.available_models == ("a", "m")

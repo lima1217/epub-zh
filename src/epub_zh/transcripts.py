@@ -1,9 +1,11 @@
 """Shared pieces for fetched transcripts (Xiaoyuzhou podcasts, YouTube videos).
 
 A transcript type provides ``key`` (store file stem), ``fetched``,
-``to_dict`` / ``from_dict``, ``summary()``, ``to_markdown()``,
-``to_timestamped()`` and ``download_stem``. ``TranscriptStore`` keeps one
-``<key>.json`` per transcript; fetching the same thing again overwrites it.
+``to_dict`` / ``from_dict``, ``summary()``, ``paragraphs()``,
+``to_markdown()``, ``to_timestamped()`` and ``download_stem``.
+``TranscriptStore`` keeps one atomically written ``<key>.json`` per transcript.
+``TranscriptProvider`` lets each source own its store, optional config specs,
+and settings status payload so it can be added or deleted whole.
 """
 
 from __future__ import annotations
@@ -12,8 +14,12 @@ import json
 import re
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
+
+from epub_zh.common import atomic_write_text
+from epub_zh.config import FieldSpec
 
 
 class TranscriptError(Exception):
@@ -30,6 +36,8 @@ class StoredTranscript(Protocol):
 
     def summary(self) -> dict[str, Any]: ...
 
+    def paragraphs(self) -> list[tuple[int, str]]: ...
+
     def to_markdown(self) -> str: ...
 
     def to_timestamped(self) -> str: ...
@@ -38,10 +46,30 @@ class StoredTranscript(Protocol):
     def download_stem(self) -> str: ...
 
 
+class TranscriptProvider(Protocol):
+    """Self-contained transcript source plugin registered into the local server."""
+
+    kind: str
+    store: TranscriptStore
+
+    def setting_specs(self) -> tuple[FieldSpec, ...]: ...
+
+    def status_payload(self) -> dict[str, Any]: ...
+
+
 def fmt_ts(ms: int) -> str:
     s = max(0, int(ms)) // 1000
     h, m, sec = s // 3600, (s % 3600) // 60, s % 60
     return f"{h:02d}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
+
+
+def format_paragraphs(paragraphs: list[tuple[int, str]]) -> list[dict[str, Any]]:
+    """Structured paragraph payload for API consumers (avoids parsing Markdown)."""
+    return [{"ms": ms, "ts": fmt_ts(ms), "text": text} for ms, text in paragraphs]
+
+
+def render_timestamped(paragraphs: list[tuple[int, str]]) -> str:
+    return "".join(f"[{fmt_ts(ms)}] {text}\n" for ms, text in paragraphs)
 
 
 class TranscriptStore:
@@ -90,7 +118,9 @@ class TranscriptStore:
         try:
             t = self._fetch(params)
             t.fetched = time.time()
-            self._path(t.key).write_text(json.dumps(t.to_dict(), ensure_ascii=False), encoding="utf-8")
+            atomic_write_text(
+                self._path(t.key), json.dumps(t.to_dict(), ensure_ascii=False)
+            )
             return t
         finally:
             with self.lock:

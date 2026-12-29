@@ -62,7 +62,7 @@ epub-zh translate <book.epub> --dry-run    # parse-only, no API
 epub-zh config check                       # live key check
 ```
 
-Real translation spends the user's API credits. To exercise the pipeline or web page, monkeypatch `epub_zh.pipeline.Translator` with a fake (as `tests/` does); use the real API only for a deliberate, small check. Podcast tests pass a fake `runner` to `PodcastStore` / `fetch_transcript` instead of calling `xyz`; YouTube tests pass a fake `lister` / `describer` to `YouTubeStore` / `fetch_video` instead of calling YouTube.
+Real translation spends the user's API credits. To exercise the pipeline or web page without hitting the API, inject a fake `BatchTranslator` via `translator=` (`run_translate` / `run_resume`) or `translator_factory=` (`JobManager`, as `tests/` does); use the real API only for a deliberate, small check. Podcast tests pass a fake `runner` to `PodcastProvider` / `PodcastStore` / `fetch_transcript` instead of calling `xyz`; YouTube tests pass a fake `lister` / `describer` to `YouTubeProvider` / `YouTubeStore` / `fetch_video` instead of calling YouTube.
 
 `tests/test_docs_defaults.py` requires `README.md`, `AGENTS.md`, and `cli-reference.md` to name the current default model and base URL: update all three when `config.py` defaults change.
 
@@ -72,16 +72,19 @@ Real translation spends the user's API credits. To exercise the pipeline or web 
 
 | Path | Role |
 |------|------|
-| `src/epub_zh/cli.py` | Typer CLI |
-| `src/epub_zh/config.py` | Config fields, load, precedence (single source for settings) |
-| `src/epub_zh/pipeline.py` | Translate / dry-run / resume: parse all docs, skip + dedupe blocks, batch by chars, concurrent API calls, per-doc completion |
-| `src/epub_zh/translate.py` | XHTML blocks, apply translations, prompt, LLM batch + retries |
+| `src/epub_zh/common.py` | Zero-dep shared primitives: `TranslationMode`, `safe_filename`, `local_name`, atomic file writes |
+| `src/epub_zh/cli.py` | Thin Typer CLI + Rich progress/dry-run rendering |
+| `src/epub_zh/config.py` | LLM config schema, single validation path, precedence, atomic multi-key TOML updates, extra-setting helper |
+| `src/epub_zh/xhtml.py` | Pure XHTML block extraction, translation application, batching, numbered-output parsing (no network/SDK) |
+| `src/epub_zh/epub_io.py` | Pure EPUB unpack/pack, `EpubPackage`, zip-slip containment, OPF/spine discovery |
 | `src/epub_zh/backmatter.py` | Bibliography / index detection for `--skip-refs` |
 | `src/epub_zh/metadata.py` | Translated title, identifier suffix, language in OPF / NCX |
-| `src/epub_zh/epub_io.py` | Unpack/pack EPUB, `JobState`, zip-slip guards |
-| `src/epub_zh/server.py` | `epub-zh serve`: stdlib HTTP server, job queue, podcast transcript store, Host/Origin checks |
-| `src/epub_zh/transcripts.py` | Shared transcript store (one JSON per item), `TranscriptError`, timestamps |
-| `src/epub_zh/podcast.py` | Xiaoyuzhou transcripts: episode-link parsing, `xyz` subprocess calls, Markdown / timestamped rendering |
-| `src/epub_zh/youtube.py` | YouTube captions: link parsing, track choice, `youtube-transcript-api` + oEmbed title, rendering |
+| `src/epub_zh/jobs.py` | Unified durable `JobState`, explicit `JobPhase` lifecycle, `JobEvent`s, restart normalization, legacy web migration |
+| `src/epub_zh/translate.py` | OpenAI-compatible gateway, `BatchTranslator` protocol, `check_gateway`, transport backoff + fast parse-bisect |
+| `src/epub_zh/pipeline.py` | Pure orchestration (`inspect_epub`, `run_translate`, `run_resume`): dedup, concurrent batches, explicit cancel, atomic checkpoints |
+| `src/epub_zh/server.py` | `epub-zh serve`: stdlib HTTP server, single-`job.json` `JobManager`, pluggable `TranscriptProvider` routing, Host/Origin checks |
+| `src/epub_zh/transcripts.py` | Shared atomic `TranscriptStore`, `TranscriptProvider` protocol, `TranscriptError`, structured paragraphs & timestamps |
+| `src/epub_zh/podcast.py` | Self-contained Xiaoyuzhou provider (`PodcastProvider` / `PodcastStore`), `xyz` CLI calls, Markdown / TXT rendering |
+| `src/epub_zh/youtube.py` | Self-contained YouTube provider (`YouTubeProvider` / `YouTubeStore`, owns `youtube_proxy`), `youtube-transcript-api` + oEmbed |
 | `src/epub_zh/web/index.html` | Drag-and-drop page served by `serve` |
-| `tests/` | Unit tests (fake translator, no network) |
+| `tests/` | Unit tests + `test_architecture.py` static AST import-boundary fences (fake translator, no network) |

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from lxml import etree
 
-from epub_zh.translate import collect_blocks
+from epub_zh.xhtml import collect_blocks
 
 
 def test_collect_blocks_skips_paragraphs_inside_code_div() -> None:

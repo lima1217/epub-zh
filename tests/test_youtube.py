@@ -12,7 +12,14 @@ import pytest
 
 from epub_zh import server
 from epub_zh.config import ResolvedSettings
-from epub_zh.youtube import VideoTranscript, YouTubeError, fetch_video, parse_video_id, pick_track
+from epub_zh.youtube import (
+    VideoTranscript,
+    YouTubeError,
+    YouTubeProvider,
+    fetch_video,
+    parse_video_id,
+    pick_track,
+)
 
 VID = "2Op3QLzMgSY"
 
@@ -154,14 +161,23 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         server,
         "resolve_settings",
         lambda **_: ResolvedSettings(
-            api_key=None, base_url=None, model="m", batch_size=1, sources={}, youtube_proxy=proxy["value"]
+            api_key=None, base_url=None, model="m", batch_size=1, sources={}
         ),
     )
     monkeypatch.setattr(server, "user_config_path", lambda: tmp_path / "config.toml")
     seen: list = []
     en = Track("English", "en", False, snippets=SNIPS)
-    store = server.YouTubeStore(tmp_path / "youtube", lister=lister_of(en, seen=seen), describer=describer)
-    httpd = server.make_server(port=0, manager=server.JobManager(tmp_path / "jobs"), stores={"youtube": store})
+    provider = YouTubeProvider(
+        tmp_path / "youtube",
+        lister=lister_of(en, seen=seen),
+        describer=describer,
+        proxy_getter=lambda: proxy["value"],
+    )
+    httpd = server.make_server(
+        port=0,
+        manager=server.JobManager(tmp_path / "jobs"),
+        providers={"youtube": provider},
+    )
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}", proxy, seen
     httpd.shutdown()
@@ -189,6 +205,9 @@ def test_http_youtube_fetch_uses_configured_proxy(app) -> None:
 
     [listed] = json.loads(_req(base, "/api/youtube")[2])
     assert listed["url"] == f"https://www.youtube.com/watch?v={VID}"
+    detail = json.loads(_req(base, f"/api/youtube/{VID}.en")[2])
+    assert detail["paragraphs"][0]["ts"] == "00:03"
+    assert detail["paragraphs"][0]["ms"] == 3200
     status, headers, body = _req(base, f"/api/youtube/{VID}.en/download?format=txt")
     assert status == 200 and body.decode().startswith("[00:03] [MUSIC PLAYING]")
     assert "filename*=UTF-8''Lecture%201A%20SICP.en" in headers["Content-Disposition"]

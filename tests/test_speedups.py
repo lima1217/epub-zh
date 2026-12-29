@@ -11,12 +11,12 @@ from typing import Any
 
 import pytest
 
-from epub_zh import pipeline
 from epub_zh.backmatter import reference_docs
 from epub_zh.config import ResolvedSettings
-from epub_zh.epub_io import JobState, list_content_docs, unpack_epub
+from epub_zh.epub_io import list_content_docs, unpack_epub
+from epub_zh.jobs import JobState
 from epub_zh.pipeline import TranslationFailed, run_resume, run_translate
-from epub_zh.translate import collect_blocks, make_batches, needs_translation, parse_xhtml
+from epub_zh.xhtml import collect_blocks, make_batches, needs_translation, parse_xhtml
 
 XHTML = """<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body{attrs}>{body}</body></html>"""
@@ -84,12 +84,11 @@ class Recorder:
 
 
 @pytest.fixture(autouse=True)
-def recorder(monkeypatch: pytest.MonkeyPatch) -> type[Recorder]:
+def recorder() -> type[Recorder]:
     Recorder.calls = []
     Recorder.in_flight = Recorder.max_in_flight = 0
     Recorder.delay = 0.0
     Recorder.fail_on = None
-    monkeypatch.setattr(pipeline, "Translator", Recorder)
     return Recorder
 
 
@@ -142,7 +141,7 @@ def test_dedup_and_skip_send_each_text_once(tmp_path: Path, recorder: type[Recor
         },
     )
     out = tmp_path / "o.epub"
-    run_translate(source=src, output=out, mode="zh", settings=_settings())
+    run_translate(source=src, output=out, mode="zh", settings=_settings(), translator=Recorder())
     sent = [t for call in recorder.calls for t in call]
     assert sorted(sent) == sorted(["The Book Title", "First paragraph.", "Ibid.", "Second paragraph."])
     b = _doc_text(out, "b.xhtml")
@@ -155,7 +154,7 @@ def test_batches_run_concurrently(tmp_path: Path, recorder: type[Recorder]) -> N
     paras = [f"Paragraph number {i} " + "x" * 100 for i in range(12)]
     src = _epub(tmp_path / "b.epub", {"a.xhtml": paras[:6], "b.xhtml": paras[6:]})
     out = tmp_path / "o.epub"
-    run_translate(source=src, output=out, mode="zh", settings=_settings(batch_chars=200, concurrency=4))
+    run_translate(source=src, output=out, mode="zh", settings=_settings(batch_chars=200, concurrency=4), translator=Recorder())
     assert len(recorder.calls) == 12
     assert recorder.max_in_flight > 1
     a, b = _doc_text(out, "a.xhtml"), _doc_text(out, "b.xhtml")
@@ -170,7 +169,7 @@ def test_failure_keeps_finished_docs_and_resume_skips_them(tmp_path: Path, recor
     out = tmp_path / "o.epub"
     recorder.fail_on = "Bad one."
     with pytest.raises(TranslationFailed) as info:
-        run_translate(source=src, output=out, mode="zh", settings=_settings(batch_size=1, concurrency=1))
+        run_translate(source=src, output=out, mode="zh", settings=_settings(batch_size=1, concurrency=1), translator=Recorder())
     assert info.value.doc == "OEBPS/b.xhtml"
     state_path = out.parent / ".epub-zh-state" / "o" / "state.json"
     state = JobState.load(state_path)
@@ -178,7 +177,7 @@ def test_failure_keeps_finished_docs_and_resume_skips_them(tmp_path: Path, recor
 
     recorder.fail_on = None
     recorder.calls = []
-    run_resume(state_path=state_path, api_key="sk-x")
+    run_resume(state_path=state_path, api_key="sk-x", translator=Recorder())
     assert recorder.calls == [["Bad one."]]
     assert "中:Good one." in _doc_text(out, "a.xhtml") and "中:Bad one." in _doc_text(out, "b.xhtml")
 
@@ -195,7 +194,7 @@ def test_skip_refs_leaves_index_and_split_continuation(tmp_path: Path, recorder:
         },
     )
     out = tmp_path / "o.epub"
-    run_translate(source=src, output=out, mode="zh", settings=_settings(), skip_refs=True)
+    run_translate(source=src, output=out, mode="zh", settings=_settings(), skip_refs=True, translator=Recorder())
     sent = {t for call in recorder.calls for t in call}
     assert sent == {"Real chapter text.", "Acknowledgments text."}
     assert "<p>Lebling, David 308</p>" in _doc_text(out, "idx_split_001.xhtml")
@@ -205,7 +204,7 @@ def test_skip_refs_leaves_index_and_split_continuation(tmp_path: Path, recorder:
 
 def test_without_skip_refs_index_is_translated(tmp_path: Path, recorder: type[Recorder]) -> None:
     src = _epub(tmp_path / "b.epub", {"idx.xhtml": ["Index", "Aberdeen 34"]})
-    run_translate(source=src, output=tmp_path / "o.epub", mode="zh", settings=_settings())
+    run_translate(source=src, output=tmp_path / "o.epub", mode="zh", settings=_settings(), translator=Recorder())
     assert {t for call in recorder.calls for t in call} == {"Index", "Aberdeen 34"}
 
 

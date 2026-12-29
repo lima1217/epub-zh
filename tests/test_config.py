@@ -109,3 +109,13 @@ def test_temperature_rejects_invalid_toml_value(
     (local / ".epub-zh.toml").write_text(f"temperature = {raw}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="temperature"):
         resolve_settings(cwd=local, environ={})
+
+
+def test_resolve_settings_validates_cli_bounds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    with pytest.raises(ValueError, match="temperature"):
+        resolve_settings(cwd=tmp_path, cli_temperature=3.0, environ={})
+    with pytest.raises(ValueError, match="concurrency"):
+        resolve_settings(cwd=tmp_path, cli_concurrency=0, environ={})

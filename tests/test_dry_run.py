@@ -37,7 +37,10 @@ def test_dry_run_leaves_no_state(tmp_path: Path) -> None:
     src = tmp_path / "book.epub"
     out = tmp_path / "out.epub"
     _minimal_epub(src)
-    run_dry_run(source=src, mode="zh")
+    report = run_dry_run(source=src, mode="zh")
+    assert report.unique_blocks == 1
+    assert report.estimated_calls == 1
+    assert len(report.docs) == 1
     assert not out.exists()
     assert not (tmp_path / ".epub-zh-state").exists()
     # No leftover epub-zh-dry-* under system temp is hard to assert globally;

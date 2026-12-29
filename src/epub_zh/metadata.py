@@ -12,32 +12,27 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from urllib.parse import unquote
 
 from lxml import etree
 
-from epub_zh.epub_io import _find_opf, _is_within
+from epub_zh.common import atomic_write_bytes
+from epub_zh.epub_io import EpubPackage, parse_xml
 
 DC = "http://purl.org/dc/elements/1.1/"
 NCX = "http://www.daisy.org/z3986/2005/ncx/"
 _CJK_RE = re.compile(r"[㐀-鿿]")
 _QUOTES = "《》〈〉「」『』\"'“”‘’ "
-_BAD_FILENAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 ID_SUFFIX = {"zh": "-zh", "bilingual": "-zh-bilingual"}
 MODE_LABEL = {"zh": "中文版", "bilingual": "中英对照"}
 
 
-def _parse(path: Path) -> etree._ElementTree:
-    return etree.parse(str(path), etree.XMLParser(recover=True, resolve_entities=False, remove_blank_text=False))
-
-
 def _write(tree: etree._ElementTree, path: Path) -> None:
-    path.write_bytes(etree.tostring(tree, xml_declaration=True, encoding="utf-8"))
+    atomic_write_bytes(path, etree.tostring(tree, xml_declaration=True, encoding="utf-8"))
 
 
 def read_title(workdir: Path) -> str | None:
     """First ``dc:title`` of the package, whitespace-collapsed."""
-    root = _parse(_find_opf(workdir)).getroot()
+    root = EpubPackage.open(workdir).parse_opf().getroot()
     el = next(iter(root.iter(f"{{{DC}}}title")), None)
     text = " ".join((el.text or "").split()) if el is not None else ""
     return text or None
@@ -66,17 +61,10 @@ def output_title(original: str | None, translated: str | None, mode: str) -> str
     return f"{base}（{MODE_LABEL.get(mode, '中文版')}）"
 
 
-def safe_filename(title: str, *, max_len: int = 120) -> str:
-    name = _BAD_FILENAME.sub(" ", title)
-    name = " ".join(name.split()).strip(". ")
-    return name[:max_len].rstrip() or "book"
-
-
 def apply_output_metadata(workdir: Path, *, title: str | None, mode: str) -> None:
     """Rewrite OPF (and NCX) metadata in ``workdir`` for the translated copy. Idempotent."""
-    workdir = workdir.resolve()
-    opf_path = _find_opf(workdir)
-    tree = _parse(opf_path)
+    pkg = EpubPackage.open(workdir)
+    tree = pkg.parse_opf()
     root = tree.getroot()
     suffix = ID_SUFFIX.get(mode, "-zh")
 
@@ -105,15 +93,15 @@ def apply_output_metadata(workdir: Path, *, title: str | None, mode: str) -> Non
         for ident in root.iter(f"{{{DC}}}identifier"):
             if (ident.text or "").strip() == old_uid:
                 ident.text = new_uid
-    _write(tree, opf_path)
+    _write(tree, pkg.opf_path)
 
     for item in root.iter("{*}item"):
         if item.get("media-type") != "application/x-dtbncx+xml":
             continue
-        ncx_path = (opf_path.parent / unquote(item.get("href", ""))).resolve()
-        if not _is_within(workdir, ncx_path) or not ncx_path.is_file():
+        ncx_path = pkg.resolve_href(pkg.opf_dir, item.get("href", ""))
+        if ncx_path is None or not ncx_path.is_file():
             continue
-        ncx = _parse(ncx_path)
+        ncx = parse_xml(ncx_path)
         nroot = ncx.getroot()
         if title:
             for text in nroot.iterfind(f"{{{NCX}}}docTitle/{{{NCX}}}text"):

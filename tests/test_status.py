@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from epub_zh.epub_io import JobState
+from epub_zh.jobs import JobState
 
 
 def _state(tmp_path: Path, **kw: object) -> JobState:
@@ -41,9 +41,28 @@ def test_old_state_without_total_loads(tmp_path: Path) -> None:
     _state(tmp_path, completed_docs=["a"]).save(path)
     data = json.loads(path.read_text(encoding="utf-8"))
     del data["total_docs"]
+    del data["phase"]
     path.write_text(json.dumps(data), encoding="utf-8")
     loaded = JobState.load(path)
     assert loaded.total_docs is None
     assert loaded.status_line() == "running 1/?"
     Path(loaded.output).write_bytes(b"x")
     assert loaded.status_line().startswith("complete 1/?")
+
+
+def test_explicit_phase_and_restart_normalization(tmp_path: Path) -> None:
+    cancelled = _state(tmp_path, phase="cancelled", completed_docs=["a"], total_docs=3)
+    assert cancelled.status_line() == "cancelled 1/3"
+    assert cancelled.normalize_after_restart().effective_phase() == "cancelled"
+
+    interrupted = _state(tmp_path, phase="running", completed_docs=["a"], total_docs=3)
+    normalized = interrupted.normalize_after_restart()
+    assert normalized.effective_phase() == "failed"
+    assert normalized.error is not None
+
+    done_missing_file = _state(tmp_path, phase="done", completed_docs=["a"], total_docs=1)
+    assert done_missing_file.normalize_after_restart().effective_phase() == "failed"
+
+    Path(done_missing_file.output).write_bytes(b"PK")
+    done_ok = _state(tmp_path, phase="done", completed_docs=["a"], total_docs=1)
+    assert done_ok.normalize_after_restart().effective_phase() == "done"

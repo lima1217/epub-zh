@@ -1,11 +1,10 @@
 """Local web UI: drag an EPUB onto a page, translate it, save the result;
-or paste a Xiaoyuzhou episode link and save its transcript.
+or fetch transcripts through registered ``TranscriptProvider`` plugins.
 
-Stdlib only (``http.server``). Binds to loopback; jobs live on disk under
-``jobs_dir`` so a server restart keeps finished files and can resume
-unfinished ones. One worker thread runs jobs in upload order. Podcast and
-YouTube transcripts are fetched synchronously and kept in sibling
-``podcasts`` / ``youtube`` dirs.
+Stdlib only (``http.server``). Binds to loopback; each translation job keeps a
+single atomically written ``job.json`` under ``jobs_dir/<id>/`` (with legacy
+read fallback for older ``meta.json`` + ``state.json`` directories). One worker
+thread runs jobs in upload order.
 """
 
 from __future__ import annotations
@@ -13,11 +12,11 @@ from __future__ import annotations
 import json
 import os
 import queue
-import re
 import shutil
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,28 +25,28 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
+from epub_zh.common import atomic_write_bytes, validate_mode
 from epub_zh.config import (
+    FieldSpec,
     format_settings_rows,
     resolve_settings,
-    set_config_value,
+    update_config_values,
     user_config_path,
 )
-from epub_zh.epub_io import JobState, state_dir_for
-from epub_zh.metadata import MODE_LABEL, safe_filename
-from epub_zh.pipeline import JobProgress, TranslationFailed, run_resume, run_translate
-from epub_zh.podcast import XYZ_REPO, Runner, Transcript, fetch_transcript, find_xyz, parse_episode_id, run_xyz
-from epub_zh.transcripts import TranscriptError, TranscriptStore
-from epub_zh.youtube import KEY_RE as YOUTUBE_KEY_RE
-from epub_zh.youtube import Describer, Lister, VideoTranscript, fetch_video, library_version, parse_video_id
-from epub_zh.translate import list_models
+from epub_zh.jobs import JOB_ID_RE, JobPhase, JobProgress, JobState
+from epub_zh.pipeline import TranslationCancelled, run_resume, run_translate
+from epub_zh.podcast import PodcastProvider
+from epub_zh.transcripts import (
+    TranscriptError,
+    TranscriptProvider,
+    TranscriptStore,
+    format_paragraphs,
+)
+from epub_zh.translate import BatchTranslator, check_gateway
+from epub_zh.youtube import YouTubeProvider
 
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
-MODES = {"zh", "bilingual"}
-_JOB_ID = re.compile(r"^[0-9a-f]{12}$")
-_EID = re.compile(r"^[0-9a-f]{24}$")
-_KINDS = ("podcasts", "youtube")  # URL segment and data dir name
 _SETTABLE = ("api_key", "base_url", "model", "batch_size", "concurrency", "temperature")
-_CLEARABLE = ("youtube_proxy",)  # sent every save; blank clears it
 
 
 def default_jobs_dir() -> Path:
@@ -55,23 +54,33 @@ def default_jobs_dir() -> Path:
     return Path(base) / "epub-zh" / "jobs"
 
 
-class JobCancelled(Exception):
-    pass
+def _clean_filename(raw: str) -> str:
+    name = Path(raw.replace("\\", "/")).name
+    name = "".join(ch for ch in name if ch.isprintable() and ch not in '"/\\')
+    return name.strip() or "book.epub"
 
 
 @dataclass
-class Job:
-    id: str
-    filename: str
-    mode: str
-    created: float
+class JobEntry:
+    """In-memory handle over a single durable ``JobState`` (``job.json``)."""
+
     dir: Path
-    skip_refs: bool = False
-    output_title: str | None = None  # title written into the translated book
-    status: str = "queued"  # queued | running | done | failed | cancelled
-    error: str | None = None
+    state: JobState
     progress: JobProgress | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
+
+    @property
+    def id(self) -> str:
+        assert self.state.job_id is not None
+        return self.state.job_id
+
+    @property
+    def status(self) -> JobPhase:
+        return self.state.effective_phase()
+
+    @property
+    def error(self) -> str | None:
+        return self.state.error
 
     @property
     def source(self) -> Path:
@@ -82,40 +91,32 @@ class Job:
         return self.dir / "output.epub"
 
     @property
-    def state_path(self) -> Path:
-        return state_dir_for(self.output) / "state.json"
+    def job_path(self) -> Path:
+        return self.dir / "job.json"
 
     @property
     def download_name(self) -> str:
-        """``梦想机器.epub`` / ``梦想机器（中英对照）.epub``; before the title is known,
-        the upload's name plus ``（中文版）`` / ``（中英对照）``."""
-        if self.output_title:
-            return f"{safe_filename(self.output_title)}.epub"
-        stem = self.filename[:-5] if self.filename.lower().endswith(".epub") else self.filename
-        return f"{safe_filename(stem)}（{MODE_LABEL.get(self.mode, '中文版')}）.epub"
-
-    def save_meta(self) -> None:
-        meta = {
-            "id": self.id,
-            "filename": self.filename,
-            "mode": self.mode,
-            "created": self.created,
-            "skip_refs": self.skip_refs,
-        }
-        (self.dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        return self.state.download_name()
 
     def to_dict(self) -> dict[str, Any]:
+        status = self.status
         p = self.progress
-        percent = 100.0 if self.status == "done" else min(99.9, 100.0 * p.fraction) if p else 0.0
+        percent = (
+            100.0
+            if status == "done"
+            else min(99.9, 100.0 * p.fraction)
+            if p
+            else 0.0
+        )
         return {
             "id": self.id,
-            "filename": self.filename,
+            "filename": self.state.filename or self.source.name,
             "download_name": self.download_name,
-            "mode": self.mode,
-            "skip_refs": self.skip_refs,
-            "created": self.created,
-            "status": self.status,
-            "error": self.error,
+            "mode": self.state.mode,
+            "skip_refs": self.state.skip_refs,
+            "created": self.state.created or 0.0,
+            "status": status,
+            "error": self.state.error,
             "percent": round(percent, 1),
             "docs_done": p.docs_done if p else 0,
             "docs_total": p.docs_total if p else 0,
@@ -124,17 +125,17 @@ class Job:
         }
 
 
-def _clean_filename(raw: str) -> str:
-    name = Path(raw.replace("\\", "/")).name
-    name = "".join(ch for ch in name if ch.isprintable() and ch not in '"/\\')
-    return name.strip() or "book.epub"
-
-
 class JobManager:
-    def __init__(self, jobs_dir: Path) -> None:
+    def __init__(
+        self,
+        jobs_dir: Path,
+        *,
+        translator_factory: Callable[[], BatchTranslator] | None = None,
+    ) -> None:
         self.jobs_dir = jobs_dir
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
-        self.jobs: dict[str, Job] = {}
+        self._translator_factory = translator_factory
+        self.jobs: dict[str, JobEntry] = {}
         self.lock = threading.Lock()
         self.queue: queue.Queue[str] = queue.Queue()
         self._load_existing()
@@ -144,101 +145,112 @@ class JobManager:
     # ---- disk -------------------------------------------------------------
 
     def _load_existing(self) -> None:
-        for meta_path in sorted(self.jobs_dir.glob("*/meta.json")):
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                job = Job(
-                    id=meta["id"],
-                    filename=meta["filename"],
-                    mode=meta["mode"],
-                    created=float(meta["created"]),
-                    dir=meta_path.parent,
-                    skip_refs=bool(meta.get("skip_refs", False)),
-                )
-            except (OSError, ValueError, KeyError):
+        for job_dir in sorted(p for p in self.jobs_dir.iterdir() if p.is_dir()):
+            if not JOB_ID_RE.match(job_dir.name):
                 continue
-            if not _JOB_ID.match(job.id) or job.dir.name != job.id:
+            job_path = job_dir / "job.json"
+            state: JobState | None = None
+            if job_path.is_file():
+                try:
+                    loaded = JobState.load(job_path)
+                    if loaded.job_id == job_dir.name:
+                        state = loaded.normalize_after_restart()
+                except (OSError, ValueError, TypeError):
+                    state = None
+            if state is None:
+                state = JobState.load_legacy_web_job(job_dir)
+            if state is None:
                 continue
-            state = self._read_state(job)
-            job.output_title = state.output_title if state else None
-            if job.output.is_file() and state and state.failed_doc is None:
-                job.status = "done"
-            else:
-                job.status = "failed"
-                job.error = (state.error if state and state.error else None) or "服务重启前未完成，可点“继续”"
-            if state and state.total_docs:
-                done = len(state.completed_docs)
-                job.progress = JobProgress(done, state.total_docs, 0, 0, done / state.total_docs)
-            self.jobs[job.id] = job
 
-    @staticmethod
-    def _read_state(job: Job) -> JobState | None:
-        try:
-            return JobState.load(job.state_path)
-        except (OSError, ValueError, TypeError):
-            return None
+            progress: JobProgress | None = None
+            if state.total_docs:
+                done = len(state.completed_docs)
+                progress = JobProgress(done, state.total_docs, 0, 0, done / state.total_docs)
+            self.jobs[job_dir.name] = JobEntry(dir=job_dir, state=state, progress=progress)
 
     # ---- public API -------------------------------------------------------
 
     def list(self) -> list[dict[str, Any]]:
         with self.lock:
-            jobs = sorted(self.jobs.values(), key=lambda j: j.created, reverse=True)
-            return [j.to_dict() for j in jobs]
+            entries = sorted(
+                self.jobs.values(), key=lambda j: j.state.created or 0.0, reverse=True
+            )
+            return [j.to_dict() for j in entries]
 
-    def get(self, job_id: str) -> Job | None:
+    def get(self, job_id: str) -> JobEntry | None:
         with self.lock:
             return self.jobs.get(job_id)
 
-    def create(self, *, filename: str, mode: str, data: bytes, skip_refs: bool = False) -> Job:
-        if mode not in MODES:
-            raise ValueError("mode must be 'zh' or 'bilingual'")
+    def create(
+        self, *, filename: str, mode: str, data: bytes, skip_refs: bool = False
+    ) -> JobEntry:
+        validated_mode = validate_mode(mode)
         filename = _clean_filename(filename)
         if not filename.lower().endswith(".epub"):
             raise ValueError("只支持 .epub 文件")
         if not data.startswith(b"PK"):
             raise ValueError("文件不是有效的 EPUB（不是 zip 格式）")
+
         job_id = uuid.uuid4().hex[:12]
         job_dir = self.jobs_dir / job_id
         job_dir.mkdir(parents=True)
-        job = Job(
-            id=job_id, filename=filename, mode=mode, created=time.time(), dir=job_dir, skip_refs=skip_refs
+        source = job_dir / "source.epub"
+        output = job_dir / "output.epub"
+        atomic_write_bytes(source, data)
+
+        state = JobState(
+            source=str(source.resolve()),
+            output=str(output.resolve()),
+            mode=validated_mode,
+            model="",
+            base_url="",
+            workdir="",
+            skip_refs=skip_refs,
+            phase="queued",
+            job_id=job_id,
+            filename=filename,
+            created=time.time(),
         )
-        job.source.write_bytes(data)
-        job.save_meta()
+        entry = JobEntry(dir=job_dir, state=state)
+        state.save(entry.job_path)
         with self.lock:
-            self.jobs[job_id] = job
+            self.jobs[job_id] = entry
         self.queue.put(job_id)
-        return job
+        return entry
 
-    def resume(self, job_id: str) -> Job:
+    def resume(self, job_id: str) -> JobEntry:
         with self.lock:
-            job = self.jobs[job_id]
-            if job.status not in {"failed", "cancelled"}:
-                raise ValueError(f"任务状态为 {job.status}，无法继续")
-            job.status = "queued"
-            job.error = None
-            job.cancel.clear()
+            entry = self.jobs[job_id]
+            if not entry.state.can_resume():
+                raise ValueError(f"任务状态为 {entry.status}，无法继续")
+            entry.state.phase = "queued"
+            entry.state.error = None
+            entry.state.failed_doc = None
+            entry.cancel.clear()
+            entry.state.save(entry.job_path)
         self.queue.put(job_id)
-        return job
+        return entry
 
-    def cancel(self, job_id: str) -> Job:
+    def cancel(self, job_id: str) -> JobEntry:
         with self.lock:
-            job = self.jobs[job_id]
-            if job.status == "queued":
-                job.status = "cancelled"
-            elif job.status == "running":
-                job.cancel.set()
+            entry = self.jobs[job_id]
+            if not entry.state.can_cancel():
+                raise ValueError(f"任务状态为 {entry.status}，无法取消")
+            if entry.status == "queued":
+                entry.state.phase = "cancelled"
+                entry.state.error = None
+                entry.state.save(entry.job_path)
             else:
-                raise ValueError(f"任务状态为 {job.status}，无法取消")
-        return job
+                entry.cancel.set()
+        return entry
 
     def delete(self, job_id: str) -> None:
         with self.lock:
-            job = self.jobs[job_id]
-            if job.status == "running":
+            entry = self.jobs[job_id]
+            if entry.status == "running":
                 raise ValueError("任务正在运行，请先取消")
             del self.jobs[job_id]
-        shutil.rmtree(job.dir, ignore_errors=True)
+        shutil.rmtree(entry.dir, ignore_errors=True)
 
     # ---- worker -----------------------------------------------------------
 
@@ -246,84 +258,77 @@ class JobManager:
         while True:
             job_id = self.queue.get()
             with self.lock:
-                job = self.jobs.get(job_id)
-                if job is None or job.status != "queued":
+                entry = self.jobs.get(job_id)
+                if entry is None or entry.status != "queued":
                     continue
-                job.status = "running"
-            self._run(job)
+                entry.state.phase = "running"
+                entry.state.save(entry.job_path)
+            self._run(entry)
 
-    def _run(self, job: Job) -> None:
+    def _run(self, entry: JobEntry) -> None:
         def on_progress(p: JobProgress) -> None:
-            job.progress = p
-            if job.cancel.is_set():
-                raise JobCancelled()
+            with self.lock:
+                entry.progress = p
 
+        translator = self._translator_factory() if self._translator_factory else None
+        session_id = os.environ.get("OPENCODE_SESSION")
         try:
             settings = resolve_settings()
-            if not settings.api_key:
+            if translator is None and not settings.api_key:
                 raise RuntimeError("还没有配置 API Key，请在“设置”里填写")
-            state = self._read_state(job)
-            if state is not None and Path(state.workdir).is_dir():
+            has_workdir = bool(entry.state.workdir) and Path(entry.state.workdir).is_dir()
+            if has_workdir:
+                entry.state.save(entry.job_path)
                 run_resume(
-                    state_path=job.state_path,
-                    api_key=settings.api_key,
+                    state_path=entry.job_path,
+                    api_key=settings.api_key or "",
                     concurrency=settings.concurrency,
+                    translator=translator,
+                    session_id=session_id,
+                    cancel=entry.cancel,
                     on_progress=on_progress,
                 )
             else:
                 run_translate(
-                    source=job.source,
-                    output=job.output,
-                    mode=job.mode,
+                    source=entry.source,
+                    output=entry.output,
+                    mode=entry.state.mode,
                     settings=settings,
-                    skip_refs=job.skip_refs,
+                    skip_refs=entry.state.skip_refs,
+                    translator=translator,
+                    session_id=session_id,
+                    state_path=entry.job_path,
+                    job_id=entry.id,
+                    filename=entry.state.filename,
+                    created=entry.state.created,
+                    cancel=entry.cancel,
                     on_progress=on_progress,
                 )
-        except Exception as exc:  # noqa: BLE001 — surface any failure in the UI
-            cancelled = isinstance(exc, JobCancelled) or isinstance(exc.__cause__, JobCancelled)
+        except TranslationCancelled:
             with self.lock:
-                job.status = "cancelled" if cancelled else "failed"
-                job.error = None if cancelled else str(exc.__cause__ or exc)
+                entry.state = JobState.load(entry.job_path) if entry.job_path.is_file() else entry.state
+                entry.state.phase = "cancelled"
+                entry.state.error = None
+                entry.state.save(entry.job_path)
             return
-        state = self._read_state(job)
+        except Exception as exc:  # noqa: BLE001 — surface any failure in the UI
+            message = str(exc.__cause__ or exc)
+            with self.lock:
+                if entry.job_path.is_file():
+                    try:
+                        entry.state = JobState.load(entry.job_path)
+                    except (OSError, ValueError, TypeError):
+                        pass
+                entry.state.phase = "failed"
+                entry.state.error = message
+                entry.state.save(entry.job_path)
+            return
+
         with self.lock:
-            job.output_title = state.output_title if state else None
-            job.status = "done"
-            job.error = None
-
-
-# ---- transcripts ---------------------------------------------------------------
-
-
-def PodcastStore(directory: Path, runner: Runner = run_xyz) -> TranscriptStore:  # noqa: N802
-    """Xiaoyuzhou transcripts, keyed by episode id."""
-    return TranscriptStore(
-        directory,
-        key_re=_EID,
-        load=Transcript.from_dict,
-        fetch=lambda p: fetch_transcript(parse_episode_id(str(p.get("url", ""))), runner=runner),
-        claim=lambda p: parse_episode_id(str(p.get("url", ""))),
-    )
-
-
-def YouTubeStore(  # noqa: N802
-    directory: Path, *, lister: Lister | None = None, describer: Describer | None = None
-) -> TranscriptStore:
-    """YouTube captions, keyed by ``<video id>.<language code>``. The proxy is
-    read from settings on every fetch, so changing it needs no restart."""
-    hooks: dict[str, Any] = {k: v for k, v in (("lister", lister), ("describer", describer)) if v}
-
-    def fetch(p: dict[str, Any]) -> VideoTranscript:
-        proxy = resolve_settings().youtube_proxy
-        return fetch_video(parse_video_id(str(p.get("url", ""))), str(p.get("lang") or "auto"), proxy=proxy, **hooks)
-
-    return TranscriptStore(
-        directory,
-        key_re=YOUTUBE_KEY_RE,
-        load=VideoTranscript.from_dict,
-        fetch=fetch,
-        claim=lambda p: f"{parse_video_id(str(p.get('url', '')))}:{p.get('lang') or 'auto'}",
-    )
+            if entry.job_path.is_file():
+                entry.state = JobState.load(entry.job_path)
+            entry.state.phase = "done"
+            entry.state.error = None
 
 
 # ---- HTTP -------------------------------------------------------------------
@@ -333,10 +338,13 @@ def _index_html() -> bytes:
     return resources.files("epub_zh").joinpath("web/index.html").read_bytes()
 
 
-def _settings_payload() -> dict[str, Any]:
+def _settings_payload(providers: dict[str, TranscriptProvider]) -> dict[str, Any]:
     settings = resolve_settings()
-    rows = {name: {"value": value, "source": src} for name, value, src in format_settings_rows(settings)}
-    return {
+    rows = {
+        name: {"value": value, "source": src}
+        for name, value, src in format_settings_rows(settings)
+    }
+    payload: dict[str, Any] = {
         "has_key": bool(settings.api_key),
         "model": settings.model,
         "base_url": settings.base_url,
@@ -345,16 +353,15 @@ def _settings_payload() -> dict[str, Any]:
         "temperature": settings.temperature,
         "rows": rows,
         "config_path": str(user_config_path()),
-        "xyz_path": find_xyz(),
-        "xyz_repo": XYZ_REPO,
-        "youtube_proxy": settings.youtube_proxy or "",
-        "youtube_lib": library_version(),
     }
+    for provider in providers.values():
+        payload.update(provider.status_payload())
+    return payload
 
 
 class Handler(BaseHTTPRequestHandler):
     manager: JobManager  # set by make_server
-    stores: dict[str, TranscriptStore]  # set by make_server; keys are _KINDS
+    providers: dict[str, TranscriptProvider]  # set by make_server
     server_version = "epub-zh"
 
     # quiet: the page polls /api/jobs every second or two
@@ -382,7 +389,9 @@ class Handler(BaseHTTPRequestHandler):
         disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
         self._send(200, body, ctype, {"Content-Disposition": disposition})
 
-    def _send(self, status: int, body: bytes, ctype: str, extra: dict[str, str] | None = None) -> None:
+    def _send(
+        self, status: int, body: bytes, ctype: str, extra: dict[str, str] | None = None
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -395,7 +404,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, data: Any, status: int = 200) -> None:
-        self._send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+        self._send(
+            status,
+            json.dumps(data, ensure_ascii=False).encode(),
+            "application/json; charset=utf-8",
+        )
 
     def _error(self, status: int, message: str) -> None:
         self._json({"error": message}, status)
@@ -407,7 +420,10 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.LENGTH_REQUIRED, "缺少 Content-Length")
             return None
         if length < 0 or length > limit:
-            self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, f"文件超过 {limit // 1024 // 1024} MB 上限")
+            self._error(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                f"文件超过 {limit // 1024 // 1024} MB 上限",
+            )
             return None
         return self.rfile.read(length)
 
@@ -443,18 +459,22 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "jobs"]:
             return self._json(self.manager.list())
         if parts == ["api", "settings"]:
-            return self._json(_settings_payload())
+            return self._json(_settings_payload(self.providers))
         if len(parts) == 4 and parts[:2] == ["api", "jobs"] and parts[3] == "download":
             job = self._job(parts[2])
             if job is None:
                 return
             if job.status != "done" or not job.output.is_file():
                 return self._error(HTTPStatus.CONFLICT, "译文还没有生成")
-            return self._attachment(job.output.read_bytes(), "application/epub+zip", job.download_name)
-        if len(parts) == 2 and parts[0] == "api" and parts[1] in _KINDS:
-            return self._json(self.stores[parts[1]].list())
-        if len(parts) in {3, 4} and parts[0] == "api" and parts[1] in _KINDS:
-            return self._get_transcript(self.stores[parts[1]], parts[2], parts[3:], query)
+            return self._attachment(
+                job.output.read_bytes(), "application/epub+zip", job.download_name
+            )
+        if len(parts) == 2 and parts[0] == "api" and parts[1] in self.providers:
+            return self._json(self.providers[parts[1]].store.list())
+        if len(parts) in {3, 4} and parts[0] == "api" and parts[1] in self.providers:
+            return self._get_transcript(
+                self.providers[parts[1]].store, parts[2], parts[3:], query
+            )
         self._error(HTTPStatus.NOT_FOUND, "not found")
 
     def do_POST(self) -> None:  # noqa: N802
@@ -469,12 +489,14 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return
             try:
-                job = self.manager.create(filename=filename, mode=mode, data=data, skip_refs=skip_refs)
+                job = self.manager.create(
+                    filename=filename, mode=mode, data=data, skip_refs=skip_refs
+                )
             except ValueError as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, str(exc))
             return self._json(job.to_dict(), HTTPStatus.CREATED)
-        if len(parts) == 2 and parts[0] == "api" and parts[1] in _KINDS:
-            return self._fetch_transcript(self.stores[parts[1]])
+        if len(parts) == 2 and parts[0] == "api" and parts[1] in self.providers:
+            return self._fetch_transcript(self.providers[parts[1]].store)
         if parts == ["api", "settings"]:
             return self._save_settings()
         if parts == ["api", "settings", "check"]:
@@ -503,8 +525,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 return self._error(HTTPStatus.CONFLICT, str(exc))
             return self._json({"ok": True})
-        if len(parts) == 3 and parts[0] == "api" and parts[1] in _KINDS:
-            if not self.stores[parts[1]].delete(parts[2]):
+        if len(parts) == 3 and parts[0] == "api" and parts[1] in self.providers:
+            if not self.providers[parts[1]].store.delete(parts[2]):
                 return self._error(HTTPStatus.NOT_FOUND, "字幕不存在")
             return self._json({"ok": True})
         self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -521,7 +543,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
         self._json(t.summary(), HTTPStatus.CREATED)
 
-    def _get_transcript(self, store: TranscriptStore, key: str, rest: list[str], query: dict[str, list[str]]) -> None:
+    def _get_transcript(
+        self, store: TranscriptStore, key: str, rest: list[str], query: dict[str, list[str]]
+    ) -> None:
         t = store.get(key)
         if t is None:
             return self._error(HTTPStatus.NOT_FOUND, "字幕不存在")
@@ -529,17 +553,27 @@ class Handler(BaseHTTPRequestHandler):
         if fmt not in {"md", "txt"}:
             return self._error(HTTPStatus.BAD_REQUEST, "format 只能是 md 或 txt")
         if rest == []:
-            return self._json({**t.summary(), "markdown": t.to_markdown()})
+            return self._json(
+                {
+                    **t.summary(),
+                    "markdown": t.to_markdown(),
+                    "paragraphs": format_paragraphs(t.paragraphs()),
+                }
+            )
         if rest == ["download"]:
             if fmt == "md":
                 body, ctype, suffix = t.to_markdown(), "text/markdown; charset=utf-8", ".md"
             else:
-                body, ctype, suffix = t.to_timestamped(), "text/plain; charset=utf-8", "（时间码）.txt"
+                body, ctype, suffix = (
+                    t.to_timestamped(),
+                    "text/plain; charset=utf-8",
+                    "（时间码）.txt",
+                )
             return self._attachment(body.encode("utf-8"), ctype, f"{t.download_stem}{suffix}")
         self._error(HTTPStatus.NOT_FOUND, "not found")
 
-    def _job(self, job_id: str) -> Job | None:
-        job = self.manager.get(job_id) if _JOB_ID.match(job_id) else None
+    def _job(self, job_id: str) -> JobEntry | None:
+        job = self.manager.get(job_id) if JOB_ID_RE.match(job_id) else None
         if job is None:
             self._error(HTTPStatus.NOT_FOUND, "任务不存在")
         return job
@@ -550,49 +584,63 @@ class Handler(BaseHTTPRequestHandler):
         data = self._read_json()
         if data is None:
             return
-        path = user_config_path()
+        extra_specs: list[FieldSpec] = [
+            spec for provider in self.providers.values() for spec in provider.setting_specs()
+        ]
+        updates: dict[str, str] = {}
+        for name in _SETTABLE:
+            value = data.get(name)
+            if value is None or str(value).strip() == "":
+                continue  # blank = keep current (the key is never sent back to the page)
+            updates[name] = str(value).strip()
+        for spec in extra_specs:
+            if spec.name not in data or data[spec.name] is None:
+                continue
+            raw = str(data[spec.name]).strip()
+            if raw == "" and not spec.clearable:
+                continue
+            updates[spec.name] = raw
         try:
-            for name in _SETTABLE:
-                value = data.get(name)
-                if value is None or str(value).strip() == "":
-                    continue  # blank = keep current (the key is never sent back to the page)
-                set_config_value(path, name, str(value).strip())
-            for name in _CLEARABLE:
-                if name in data and data[name] is not None:
-                    set_config_value(path, name, str(data[name]).strip())
+            update_config_values(user_config_path(), updates, extra_specs=extra_specs)
         except ValueError as exc:
             return self._error(HTTPStatus.BAD_REQUEST, str(exc))
-        self._json(_settings_payload())
+        self._json(_settings_payload(self.providers))
 
     def _check_settings(self) -> None:
         settings = resolve_settings()
-        if not settings.api_key:
+        result = check_gateway(
+            api_key=settings.api_key, base_url=settings.base_url, model=settings.model
+        )
+        if result.error == "missing_api_key":
             return self._json({"ok": False, "message": "还没有配置 API Key"})
-        try:
-            models = list_models(api_key=settings.api_key, base_url=settings.base_url)
-        except Exception as exc:  # noqa: BLE001 — report any gateway/auth failure
-            return self._json({"ok": False, "message": f"连接失败：{exc}"})
-        if settings.model in models:
-            return self._json({"ok": True, "message": f"连接正常，模型 {settings.model} 可用"})
-        shown = ", ".join(models[:20]) or "(无)"
-        self._json({"ok": False, "message": f"连接成功，但模型 {settings.model} 不在可用列表中：{shown}"})
+        if result.error:
+            return self._json({"ok": False, "message": f"连接失败：{result.error}"})
+        if result.ok:
+            return self._json({"ok": True, "message": f"连接正常，模型 {result.model} 可用"})
+        shown = ", ".join(result.available_models[:20]) or "(无)"
+        self._json(
+            {"ok": False, "message": f"连接成功，但模型 {result.model} 不在可用列表中：{shown}"}
+        )
 
 
-def default_stores(data_dir: Path) -> dict[str, TranscriptStore]:
-    return {"podcasts": PodcastStore(data_dir / "podcasts"), "youtube": YouTubeStore(data_dir / "youtube")}
+def default_providers(data_dir: Path) -> dict[str, TranscriptProvider]:
+    return {
+        "podcasts": PodcastProvider(data_dir / "podcasts"),
+        "youtube": YouTubeProvider(data_dir / "youtube"),
+    }
 
 
 def make_server(
     *,
     port: int,
     manager: JobManager,
-    stores: dict[str, TranscriptStore] | None = None,
+    providers: dict[str, TranscriptProvider] | None = None,
     host: str = "127.0.0.1",
 ) -> ThreadingHTTPServer:
-    """``stores`` defaults to podcasts / youtube dirs next to the jobs dir;
+    """``providers`` defaults to podcasts / youtube dirs next to the jobs dir;
     a partial dict overrides just those kinds."""
-    merged = {**default_stores(manager.jobs_dir.parent), **(stores or {})}
-    handler = type("BoundHandler", (Handler,), {"manager": manager, "stores": merged})
+    merged = {**default_providers(manager.jobs_dir.parent), **(providers or {})}
+    handler = type("BoundHandler", (Handler,), {"manager": manager, "providers": merged})
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
     return server
@@ -601,11 +649,11 @@ def make_server(
 def bind_server(*, port: int, jobs_dir: Path, tries: int = 10) -> ThreadingHTTPServer:
     """Bind ``port``, or the next free one up to ``tries`` ports above it."""
     manager = JobManager(jobs_dir)
-    stores = default_stores(jobs_dir.parent)
+    providers = default_providers(jobs_dir.parent)
     last: OSError | None = None
     for candidate in range(port, port + tries):
         try:
-            return make_server(port=candidate, manager=manager, stores=stores)
+            return make_server(port=candidate, manager=manager, providers=providers)
         except OSError as exc:
             last = exc
     raise OSError(f"ports {port}-{port + tries - 1} are all in use") from last

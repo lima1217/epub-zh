@@ -1866,16 +1866,6 @@ function recognizeUrl(kind, raw, lang) {
 }
 
 // ---------- Structured Transcript Reader Renderer ----------
-function parseMarkdownParagraphs(md) {
-  const lines = md.split("\n");
-  const paras = [];
-  for (const line of lines) {
-    const m = line.match(/^\*\*\[([0-9:]+)\]\*\*\s*(.+)$/);
-    if (m) paras.push({ ts: m[1], text: m[2] });
-  }
-  return paras;
-}
-
 function highlightText(text, query) {
   if (!query) return [text];
   const lower = text.toLowerCase(), q = query.toLowerCase();
@@ -1950,20 +1940,18 @@ function transcriptSource(section) {
   filterInput.addEventListener("input", () => { listFilter = filterInput.value.trim().toLowerCase(); render(); });
 
   function renderReader(it) {
-    const md = previews[it.key];
-    if (!md) {
+    const doc = previews[it.key];
+    if (!doc) {
       return el("div", { class: "reader" },
         el("div", { class: "reader-empty" }, "正在加载文稿…"),
       );
     }
-    const paras = parseMarkdownParagraphs(md);
+    const md = doc.markdown || "";
+    const paras = Array.isArray(doc.paragraphs) ? doc.paragraphs : [];
     const totalChars = paras.length
       ? paras.reduce((acc, p) => acc + p.text.length, 0)
       : md.length;
     const q = inDocQuery[it.key] || "";
-    const matched = q
-      ? paras.filter((p) => p.text.toLowerCase().includes(q.toLowerCase()))
-      : paras;
 
     const searchBox = el("input", {
       class: "reader-search",
@@ -2129,21 +2117,21 @@ function transcriptSource(section) {
     } catch { /* server stopped */ }
   }
 
-  async function markdownOf(it) {
-    if (!previews[it.key]) previews[it.key] = (await api(`${base}/${it.key}`)).markdown;
+  async function detailOf(it) {
+    if (!previews[it.key]) previews[it.key] = await api(`${base}/${it.key}`);
     return previews[it.key];
   }
 
   async function toggle(it) {
     if (open.has(it.key)) { open.delete(it.key); return render(); }
     open.add(it.key); render();
-    try { await markdownOf(it); } catch (err) { toast(err.message); open.delete(it.key); }
+    try { await detailOf(it); } catch (err) { toast(err.message); open.delete(it.key); }
     render();
   }
 
   async function copy(it) {
     try {
-      await navigator.clipboard.writeText(await markdownOf(it));
+      await navigator.clipboard.writeText((await detailOf(it)).markdown);
       toast("已复制 Markdown 文稿");
     } catch (err) {
       toast(`复制失败：${err.message}`);

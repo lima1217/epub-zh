@@ -1,5 +1,4 @@
-"""YouTube captions via ``youtube-transcript-api`` (the method the local
-youtube-transcript skill uses), plus the title and channel from oEmbed.
+"""YouTube captions via ``youtube-transcript-api``, plus title and channel from oEmbed.
 
 ``lang`` picks the track: ``auto`` = the first manually made track, else the
 auto-generated one; ``en`` / ``zh`` = that language (manual before
@@ -9,11 +8,14 @@ auto-generated), else YouTube's own translation of another track.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable
+from pathlib import Path
+from typing import Any
 
-from epub_zh.metadata import safe_filename
-from epub_zh.transcripts import TranscriptError, fmt_ts
+from epub_zh.common import safe_filename
+from epub_zh.config import FieldSpec, resolve_extra_setting
+from epub_zh.transcripts import TranscriptError, TranscriptStore, fmt_ts, render_timestamped
 
 LANGS = {"auto", "en", "zh"}
 _ID = r"[A-Za-z0-9_-]{11}"
@@ -29,6 +31,18 @@ _SENTENCE_END = tuple(".!?。？！…\"”'’)")
 _NO_SPACE_LANGS = ("zh", "ja", "ko")
 INSTALL_HINT = "缺少 youtube-transcript-api。在 epub-zh 仓库目录运行 `uv tool install --reinstall -e .` 后重启 epub-zh serve"
 PROXY_HINT = "在“设置”里填写 YouTube 代理（如 http://127.0.0.1:7890）后重试"
+
+YOUTUBE_PROXY_SPEC = FieldSpec(
+    "youtube_proxy",
+    env_key="EPUB_ZH_YOUTUBE_PROXY",
+    clearable=True,
+)
+
+
+def resolve_youtube_proxy() -> str | None:
+    """Read ``youtube_proxy`` from env / local / user config (owned by YouTube plugin)."""
+    val, _ = resolve_extra_setting(YOUTUBE_PROXY_SPEC)
+    return val if isinstance(val, str) else None
 
 
 class YouTubeError(TranscriptError):
@@ -48,7 +62,7 @@ class VideoTranscript:
     fetched: float = 0.0
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "VideoTranscript":
+    def from_dict(cls, data: dict[str, Any]) -> VideoTranscript:
         return cls(**{k: data[k] for k in cls.__dataclass_fields__ if k in data})
 
     def to_dict(self) -> dict[str, Any]:
@@ -134,7 +148,7 @@ class VideoTranscript:
         return "\n".join(lines)
 
     def to_timestamped(self) -> str:
-        return "".join(f"[{fmt_ts(ms)}] {text}\n" for ms, text in self.paragraphs())
+        return render_timestamped(self.paragraphs())
 
 
 def parse_video_id(text: str) -> str:
@@ -193,6 +207,7 @@ def pick_track(tracks: list[Any], lang: str) -> tuple[Any, bool]:
 
 Lister = Callable[[str, str | None], list[Any]]  # (video_id, proxy) -> tracks
 Describer = Callable[[str, str | None], tuple[str, str]]  # (video_id, proxy) -> (title, channel)
+ProxyGetter = Callable[[], str | None]
 
 
 def _list_tracks(video_id: str, proxy: str | None) -> list[Any]:
@@ -290,3 +305,58 @@ def fetch_video(
         translated=translated,
         segments=segments,
     )
+
+
+def YouTubeStore(  # noqa: N802
+    directory: Path,
+    *,
+    lister: Lister | None = None,
+    describer: Describer | None = None,
+    proxy_getter: ProxyGetter = resolve_youtube_proxy,
+) -> TranscriptStore:
+    """YouTube captions, keyed by ``<video id>.<language code>``."""
+    hooks: dict[str, Any] = {k: v for k, v in (("lister", lister), ("describer", describer)) if v}
+
+    def fetch(p: dict[str, Any]) -> VideoTranscript:
+        return fetch_video(
+            parse_video_id(str(p.get("url", ""))),
+            str(p.get("lang") or "auto"),
+            proxy=proxy_getter(),
+            **hooks,
+        )
+
+    return TranscriptStore(
+        directory,
+        key_re=KEY_RE,
+        load=VideoTranscript.from_dict,
+        fetch=fetch,
+        claim=lambda p: f"{parse_video_id(str(p.get('url', '')))}:{p.get('lang') or 'auto'}",
+    )
+
+
+class YouTubeProvider:
+    """Self-contained YouTube transcript provider for the local web UI."""
+
+    kind = "youtube"
+
+    def __init__(
+        self,
+        directory: Path,
+        *,
+        lister: Lister | None = None,
+        describer: Describer | None = None,
+        proxy_getter: ProxyGetter = resolve_youtube_proxy,
+    ) -> None:
+        self._proxy_getter = proxy_getter
+        self.store = YouTubeStore(
+            directory, lister=lister, describer=describer, proxy_getter=proxy_getter
+        )
+
+    def setting_specs(self) -> tuple[FieldSpec, ...]:
+        return (YOUTUBE_PROXY_SPEC,)
+
+    def status_payload(self) -> dict[str, Any]:
+        return {
+            "youtube_proxy": self._proxy_getter() or "",
+            "youtube_lib": library_version(),
+        }

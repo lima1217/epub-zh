@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from lxml import etree
 
-from epub_zh.translate import apply_translations, collect_blocks
+from epub_zh.xhtml import apply_translations, collect_blocks
 
 
 def parse_xhtml_from_string(html: str) -> etree._Element:
